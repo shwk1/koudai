@@ -7,7 +7,7 @@ pub mod system;
 
 use crate::auth::{AuthState, is_proxied_https, peer_key, verify_same_origin};
 use crate::clipboard::ClipboardBridge;
-use crate::config::Config;
+use crate::config::{ActionConfig, Config};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -18,7 +18,8 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const MANIFEST_JSON: &str = include_str!("../web/manifest.webmanifest");
@@ -27,9 +28,60 @@ const SW_JS: &str = include_str!("../web/sw.js");
 
 pub struct AppState {
     pub config: Config,
+    /// Live action list: starts as `config.actions`, replaced on hot reload.
+    pub actions: RwLock<Arc<Vec<ActionConfig>>>,
     pub shared_dir: PathBuf,
     pub auth: AuthState,
     pub clipboard: ClipboardBridge,
+}
+
+impl AppState {
+    pub fn new(
+        config: Config,
+        shared_dir: PathBuf,
+        auth: AuthState,
+        clipboard: ClipboardBridge,
+    ) -> Self {
+        Self {
+            actions: RwLock::new(Arc::new(config.actions.clone())),
+            config,
+            shared_dir,
+            auth,
+            clipboard,
+        }
+    }
+
+    fn actions(&self) -> Arc<Vec<ActionConfig>> {
+        self.actions
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+/// Re-read the `[[actions]]` of `path` whenever its mtime changes. Only actions reload
+/// (bind, port and shared_dir need a restart); an invalid file keeps the previous list.
+pub fn spawn_actions_reload(state: Arc<AppState>, path: PathBuf, every: Duration) {
+    let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    // Read before spawning: an edit between startup and the first poll must not be missed.
+    let mut last = mtime(&path);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(every).await;
+            let now = mtime(&path);
+            if now == last {
+                continue;
+            }
+            last = now;
+            match config::load_actions(&path) {
+                Ok(a) => {
+                    eprintln!("config reloaded: {} actions", a.len());
+                    *state.actions.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(a);
+                }
+                Err(e) => eprintln!("config reload ignored (keeping previous actions): {e}"),
+            }
+        }
+    });
 }
 
 #[derive(Deserialize)]
@@ -251,14 +303,14 @@ async fn get_status() -> Json<system::SystemStatus> {
 }
 
 async fn get_actions(State(state): State<Arc<AppState>>) -> Json<Vec<actions::ActionSummary>> {
-    Json(actions::list_summaries(&state.config.actions))
+    Json(actions::list_summaries(&state.actions()))
 }
 
 async fn post_run_action(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<actions::ActionRunResult>, StatusCode> {
-    let res = actions::run_allowlisted(&state.config.actions, &id)
+    let res = actions::run_allowlisted(&state.actions(), &id)
         .await
         .ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(res))
@@ -268,8 +320,8 @@ async fn post_run_action_stream(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Response, StatusCode> {
-    let reader = actions::spawn_allowlisted_stream(&state.config.actions, &id)
-        .ok_or(StatusCode::NOT_FOUND)?;
+    let reader =
+        actions::spawn_allowlisted_stream(&state.actions(), &id).ok_or(StatusCode::NOT_FOUND)?;
     let stream = tokio_util::io::ReaderStream::new(reader);
     Response::builder()
         .status(StatusCode::OK)

@@ -32,12 +32,12 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
     let auth = AuthState::load_or_init(&shared_dir, true, false).unwrap();
     let pair_code = auth.current_pair_code().unwrap();
 
-    let state = Arc::new(AppState {
-        config: cfg,
-        shared_dir: shared_dir.clone(),
+    let state = Arc::new(AppState::new(
+        cfg,
+        shared_dir.clone(),
         auth,
-        clipboard: ClipboardBridge::new(false),
-    });
+        ClipboardBridge::new(false),
+    ));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

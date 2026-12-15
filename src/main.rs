@@ -2,7 +2,7 @@ use koudai::auth::AuthState;
 use koudai::clipboard::ClipboardBridge;
 use koudai::config::{self, Config};
 use koudai::files::ensure_shared_dir;
-use koudai::{AppState, build_router};
+use koudai::{AppState, build_router, spawn_actions_reload};
 use qrcode::QrCode;
 use qrcode::render::unicode;
 use std::io::{Read, Write};
@@ -276,13 +276,18 @@ async fn main() {
     println!("shared dir: {}", shared_dir.display());
     print_qr_block(display_addr(local_addr, detect_lan_ip()), &pair_code);
 
-    let state = Arc::new(AppState {
-        config: cfg,
+    let state = Arc::new(AppState::new(
+        cfg,
         shared_dir,
         auth,
-        clipboard: ClipboardBridge::new(true),
-    });
+        ClipboardBridge::new(true),
+    ));
 
+    spawn_actions_reload(
+        state.clone(),
+        cli.config_path.clone(),
+        Duration::from_secs(2),
+    );
     let app = build_router(state);
     let (fired_tx, fired_rx) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(
