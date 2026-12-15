@@ -165,12 +165,15 @@ async fn write_sse(writer: &mut DuplexStream, event: &str, data: &str) -> bool {
 
 /// Forward each output line, decoding lossily: `lines()` stops at the first invalid UTF-8
 /// byte, which silently dropped the rest of the output and SIGPIPE'd chatty children.
+/// A line longer than the output cap is forwarded in cap-sized pieces, so a newline-free
+/// stream (progress bars, binary) cannot grow `buf` without bound before the cap applies.
 async fn forward_lines<R: AsyncRead + Unpin>(pipe: R, tx: mpsc::Sender<String>) {
     let mut reader = BufReader::new(pipe);
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        match reader.read_until(b'\n', &mut buf).await {
+        let mut piece = (&mut reader).take(MAX_OUTPUT_BYTES as u64 + 1);
+        match piece.read_until(b'\n', &mut buf).await {
             Ok(0) | Err(_) => break,
             Ok(_) => {
                 if buf.last() == Some(&b'\n') {
@@ -352,6 +355,51 @@ mod tests {
         assert_eq!((kept.as_slice(), dropped), (&b"abcd"[..], true));
         let (kept, dropped) = read_capped(Some(&b"abc"[..]), 4).await;
         assert_eq!((kept.as_slice(), dropped), (&b"abc"[..], false));
+    }
+
+    #[tokio::test]
+    async fn forward_lines_bounds_a_newline_free_line_and_loses_nothing() {
+        let input = vec![b'x'; 3 * MAX_OUTPUT_BYTES + 7];
+        let (tx, mut rx) = mpsc::channel(64);
+        let task = tokio::spawn(forward_lines(std::io::Cursor::new(input.clone()), tx));
+        let mut joined = String::new();
+        while let Some(piece) = rx.recv().await {
+            assert!(
+                piece.len() <= MAX_OUTPUT_BYTES + 1,
+                "piece of {} bytes",
+                piece.len()
+            );
+            joined.push_str(&piece);
+        }
+        task.await.unwrap();
+        assert_eq!(joined.as_bytes(), input.as_slice());
+    }
+
+    #[tokio::test]
+    async fn stream_truncates_huge_newline_free_output_and_exits_ok() {
+        let actions = vec![ActionConfig {
+            id: "no-newline".to_string(),
+            label: "No newline".to_string(),
+            program: "head".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "1000000".to_string(),
+                "/dev/zero".to_string(),
+            ],
+            timeout_secs: 10,
+            confirm: false,
+            group: None,
+        }];
+        let mut reader = spawn_allowlisted_stream(&actions, "no-newline").unwrap();
+        let mut body = String::new();
+        reader.read_to_string(&mut body).await.unwrap();
+        assert!(body.contains("...[truncated]"), "missing truncation marker");
+        assert!(body.contains("\"ok\":true"), "child did not exit cleanly");
+        assert!(
+            body.len() < 8 * MAX_OUTPUT_BYTES,
+            "stream body {} bytes",
+            body.len()
+        );
     }
 
     #[tokio::test]
