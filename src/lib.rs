@@ -4,6 +4,7 @@ pub mod auth;
 pub mod clipboard;
 pub mod config;
 pub mod files;
+pub mod running;
 pub mod system;
 
 use crate::auth::{AuthState, is_proxied_https, peer_key, verify_same_origin};
