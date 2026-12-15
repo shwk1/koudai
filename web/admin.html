@@ -78,6 +78,20 @@
     button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
     button.ghost:hover:not(:disabled) { background: var(--card-hover); color: var(--text); }
 
+    /* Tabs */
+    .tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 14px; scrollbar-width: thin; }
+    .tab {
+      flex: 0 0 auto; border-radius: var(--radius-sm) var(--radius-sm) 0 0; border: 1px solid transparent; border-bottom: 0;
+      background: transparent; color: var(--muted); margin-bottom: -1px; padding: 8px 16px;
+    }
+    .tab:hover:not(:disabled) { background: var(--card-hover); color: var(--text); border-color: transparent; }
+    .tab[aria-selected="true"] { color: var(--text); background: var(--bg); border-color: var(--border); border-bottom: 1px solid var(--bg); box-shadow: inset 0 2px 0 var(--accent); }
+    @media (max-width: 480px) { .tab { padding: 8px 11px; } }
+    .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: #f5c85c; }
+    .tab-panel:focus-visible { outline-offset: 4px; }
+    .soon { text-align: center; padding: 28px 14px; }
+    .soon h2 { font-size: 15px; }
+
     .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
     .card h2 { font-size: 14px; margin: 0 0 10px 0; letter-spacing: .01em; }
 
@@ -153,7 +167,7 @@
   <div class="shell">
     <header>
       <h1>Koudai <span class="badge">Local admin</span> <span id="dirty-badge" class="badge dirty hidden">Unsaved changes</span></h1>
-      <div class="hdr-actions">
+      <div class="hdr-actions" id="hdr-actions" data-for="deck">
         <button id="btn-revert" class="small ghost" disabled>Discard changes</button>
         <button id="btn-save" class="primary" disabled>Save changes</button>
       </div>
@@ -161,6 +175,15 @@
 
     <div id="global-msg" class="msg hidden" role="alert"></div>
 
+    <div class="tabs" role="tablist" aria-label="Admin sections">
+      <button type="button" role="tab" class="tab" id="tab-deck" data-tab="deck" aria-controls="panel-deck" aria-selected="true" tabindex="0">Deck <span id="tab-deck-dot" class="tab-dot hidden" title="Unsaved changes" aria-label="Unsaved changes"></span></button>
+      <button type="button" role="tab" class="tab" id="tab-general" data-tab="general" aria-controls="panel-general" aria-selected="false" tabindex="-1">General</button>
+      <button type="button" role="tab" class="tab" id="tab-status" data-tab="status" aria-controls="panel-status" aria-selected="false" tabindex="-1">Status</button>
+      <button type="button" role="tab" class="tab" id="tab-pair" data-tab="pair" aria-controls="panel-pair" aria-selected="false" tabindex="-1">Pair</button>
+    </div>
+
+    <!-- One isolated section per tab. Later tickets fill the placeholder panels; do not touch the shell. -->
+    <div role="tabpanel" class="tab-panel" id="panel-deck" aria-labelledby="tab-deck" tabindex="0">
     <div class="layout">
       <section>
         <div class="card">
@@ -244,11 +267,54 @@
         </div>
       </section>
     </div>
+    </div>
+
+    <div role="tabpanel" class="tab-panel hidden" id="panel-general" aria-labelledby="tab-general" tabindex="0">
+      <div class="card soon"><h2>General settings</h2><div class="muted">Coming soon.</div></div>
+    </div>
+
+    <div role="tabpanel" class="tab-panel hidden" id="panel-status" aria-labelledby="tab-status" tabindex="0">
+      <div class="card soon"><h2>Status</h2><div class="muted">Coming soon.</div></div>
+    </div>
+
+    <div role="tabpanel" class="tab-panel hidden" id="panel-pair" aria-labelledby="tab-pair" tabindex="0">
+      <div class="card soon"><h2>Pair a phone</h2><div class="muted">Coming soon.</div></div>
+    </div>
   </div>
 
   <script>
   (() => {
     'use strict';
+
+    // ---- Tabs (shell) ----
+    // Each tab is a role="tab" button plus a #panel-<name> section. Later tickets
+    // can register an `onShow` hook in `tabHooks` without touching this code.
+    const tabHooks = {};
+    const tabBtns = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
+    function activateTab(name, focus) {
+      if (!tabBtns.some((b) => b.dataset.tab === name)) return;
+      tabBtns.forEach((b) => {
+        const on = b.dataset.tab === name;
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+        b.tabIndex = on ? 0 : -1;
+        document.getElementById('panel-' + b.dataset.tab).classList.toggle('hidden', !on);
+        if (on && focus) b.focus();
+      });
+      // Header Save/Discard belong to the Deck draft only.
+      document.getElementById('hdr-actions').classList.toggle('hidden', name !== 'deck');
+      if (tabHooks[name]) tabHooks[name]();
+    }
+    tabBtns.forEach((b, i) => {
+      b.addEventListener('click', () => activateTab(b.dataset.tab));
+      b.addEventListener('keydown', (ev) => {
+        const n = tabBtns.length;
+        const to = ev.key === 'ArrowRight' ? (i + 1) % n : ev.key === 'ArrowLeft' ? (i + n - 1) % n
+          : ev.key === 'Home' ? 0 : ev.key === 'End' ? n - 1 : -1;
+        if (to < 0) return;
+        ev.preventDefault();
+        activateTab(tabBtns[to].dataset.tab, true);
+      });
+    });
 
     const ID_RE = /^[a-z0-9_-]{1,64}$/;
     const WPCTL = '@DEFAULT_AUDIO_SINK@';
@@ -433,6 +499,7 @@
     function updateControls() {
       const d = isDirty();
       el.dirty.classList.toggle('hidden', !d);
+      $('tab-deck-dot').classList.toggle('hidden', !d);
       el.btnSave.disabled = !d || busy || sessionExpired;
       el.btnRevert.disabled = !d || busy;
       el.btnApply.disabled = sessionExpired;
