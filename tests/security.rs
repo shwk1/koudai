@@ -316,6 +316,7 @@ async fn api_requires_valid_session_cookie_or_bearer() {
     let wrong_bearer = format!("Bearer {}", "0".repeat(token.len()));
     let wrong_cookie = format!("pd_session={}", "0".repeat(token.len()));
     let truncated_cookie = format!("pd_session={}", &token[..token.len() - 1]);
+    let other_cookie = format!("other={token}");
 
     let cases: [Vec<(&str, &str)>; 6] = [
         vec![],
@@ -324,10 +325,7 @@ async fn api_requires_valid_session_cookie_or_bearer() {
         vec![("Cookie", wrong_cookie.as_str())],
         vec![("Cookie", truncated_cookie.as_str())],
         // Right token under the wrong cookie name.
-        vec![(
-            "Cookie",
-            Box::leak(format!("other={token}").into_boxed_str()),
-        )],
+        vec![("Cookie", other_cookie.as_str())],
     ];
     let routes = [
         ("GET", "/api/me"),
