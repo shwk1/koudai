@@ -17,6 +17,8 @@
           version = "1.0.2";
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
+          # Unit tests spawn python3 (actions::tests); the build sandbox does not ship it.
+          nativeCheckInputs = [ pkgs.python3 ];
 
           meta = with pkgs.lib; {
             description = "Single-binary Rust mobile <-> Linux companion with embedded PWA";
