@@ -49,28 +49,34 @@ impl Backend {
 
 pub struct ClipboardBridge {
     cache: Mutex<String>,
-    backend: Backend,
+    enable_system: bool,
 }
 
 impl ClipboardBridge {
     pub fn new(enable_system: bool) -> Self {
-        let backend = if enable_system {
+        Self {
+            cache: Mutex::new(String::new()),
+            enable_system,
+        }
+    }
+
+    /// Re-detected on every call (cheap env + PATH probes) so a late display or a newly
+    /// installed helper is picked up without restarting. `new(false)` stays in memory.
+    fn backend(&self) -> Backend {
+        if self.enable_system {
             detect_backend()
         } else {
             Backend::Memory
-        };
-        Self {
-            cache: Mutex::new(String::new()),
-            backend,
         }
     }
 
     pub fn backend_name(&self) -> &'static str {
-        self.backend.label()
+        self.backend().label()
     }
 
     pub async fn get(&self) -> (String, &'static str) {
-        if let Some((prog, args)) = self.backend.read_cmd()
+        let backend = self.backend();
+        if let Some((prog, args)) = backend.read_cmd()
             && let Ok(mut child) = Command::new(prog)
                 .args(args)
                 .stdin(Stdio::null())
@@ -98,7 +104,7 @@ impl ClipboardBridge {
                 if let Ok(mut guard) = self.cache.lock() {
                     *guard = text.clone();
                 }
-                return (text, self.backend.label());
+                return (text, backend.label());
             }
             let _ = child.start_kill();
         }
@@ -115,7 +121,8 @@ impl ClipboardBridge {
             *guard = text.clone();
         }
 
-        if let Some((prog, args)) = self.backend.write_cmd()
+        let backend = self.backend();
+        if let Some((prog, args)) = backend.write_cmd()
             && let Ok(mut child) = Command::new(prog)
                 .args(args)
                 .stdin(Stdio::piped())
@@ -129,7 +136,7 @@ impl ClipboardBridge {
             }
             // Wait briefly; clipboard daemons (wl-copy/xclip) fork and exit 0.
             match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
-                Ok(Ok(status)) if status.success() => return Ok(self.backend.label()),
+                Ok(Ok(status)) if status.success() => return Ok(backend.label()),
                 _ => {
                     let _ = child.start_kill();
                 }
@@ -165,15 +172,6 @@ where
         if has_cmd("xsel") {
             return Backend::Xsel;
         }
-    }
-    if has_cmd("wl-copy") && has_cmd("wl-paste") {
-        return Backend::Wayland;
-    }
-    if has_cmd("xclip") {
-        return Backend::Xclip;
-    }
-    if has_cmd("xsel") {
-        return Backend::Xsel;
     }
     Backend::Memory
 }
@@ -211,6 +209,11 @@ mod tests {
         );
         assert_eq!(
             select_backend(false, false, false, |_| false),
+            Backend::Memory
+        );
+        // Helpers installed but no display in the environment: headless -> memory.
+        assert_eq!(
+            select_backend(false, false, false, |_| true),
             Backend::Memory
         );
     }
