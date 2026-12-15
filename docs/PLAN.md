@@ -1,6 +1,6 @@
 # Development Plan — koudai
 
-Current status: **v1.1.2 "Kaze"** (Axum server, single-use QR auth, files with streaming upload/download, Wayland clipboard, allowlisted TOML button deck, `koudai pair` subcommand).
+Current status: **v1.1.3 "Kaze"** (Axum server, single-use QR auth, files with streaming upload/download, Wayland clipboard, allowlisted TOML button deck, `koudai pair` subcommand).
 
 ## Milestone 1 — Daily experience & PWA (`v0.3`)
 - **[H1-1]** Offline Service Worker + connection indicator (`web/sw.js`, `web/index.html`) — parallel with H1-3, H1-4, H1-5.
