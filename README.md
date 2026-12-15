@@ -192,7 +192,8 @@ koudai pair
 ```text
 USAGE:
   koudai [OPTIONS]
-  koudai pair [OPTIONS]   Mint a fresh 120s pairing code & QR from the running server
+  koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
+  koudai doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
 
 OPTIONS:
   --config <PATH>   Path to config.toml (default: ~/.config/koudai/config.toml)
@@ -226,7 +227,7 @@ koudai --bind 127.0.0.1
 tailscale serve --bg 9876
 ```
 
-Open `https://<machine-name>.<your-tailnet>.ts.net` on the phone and enter the code from `koudai pair`. (The printed pairing URLs point at the loopback address in this mode, so type the code instead of scanning the QR.) Stop serving with `tailscale serve --https=443 off`.
+Open `https://<machine-name>.<your-tailnet>.ts.net` on the phone and enter the code from `koudai pair`. (The pairing URLs printed in the terminal point at the loopback address in this mode, so type the code instead of scanning that QR. The **+ Device** QR inside the app is built from the address the browser used, so from an already-paired phone it carries the tailnet name.) Stop serving with `tailscale serve --https=443 off`.
 
 > `tailscale serve` only exposes the app inside your tailnet. Do **not** use `tailscale funnel` for this: that publishes it to the public internet.
 
@@ -238,7 +239,7 @@ Open `https://<machine-name>.<your-tailnet>.ts.net` on the phone and enter the c
 | `POST` | `/api/pair` | — | Redeem a pairing code (JSON) |
 | `POST` | `/api/logout` | — | Clear the session cookie |
 | `GET` | `/api/me` | ✔ | Session check |
-| `POST` | `/api/pair/new` | ✔ | Mint a 120 s pairing code |
+| `POST` | `/api/pair/new` | ✔ | Mint a 120 s pairing code, with its pairing URL and QR (SVG) |
 | `GET` | `/api/status` | ✔ | Load, RAM, optional GPU |
 | `GET` | `/api/actions` | ✔ | List allowlisted actions |
 | `POST` | `/api/actions/{id}` | ✔ | Run an action, return output |
