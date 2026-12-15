@@ -14,7 +14,7 @@
       packages = forAllSystems (pkgs: rec {
         koudai = pkgs.rustPlatform.buildRustPackage {
           pname = "koudai";
-          version = "1.0.1";
+          version = "1.0.2";
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
 
