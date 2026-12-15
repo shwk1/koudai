@@ -433,6 +433,18 @@
 
     function showLocked() {
       stopStatusPolling();
+      $('clip-text').value = '';
+      $('deck-output').textContent = '';
+      $('deck-output-wrap').classList.add('hidden');
+      $('files-list').innerHTML = '';
+      cachedFiles = [];
+      $('new-pair-code').textContent = '';
+      $('pair-qr-wrap').innerHTML = '';
+      $('pair-qr-wrap').classList.add('hidden');
+      $('pair-banner').classList.add('hidden');
+      $('sys-bar').innerHTML = '';
+      $('sys-bar').classList.add('hidden');
+      lastPairCopyValue = '';
       $('error-view').classList.add('hidden');
       $('app-view').classList.add('hidden');
       $('lock-view').classList.remove('hidden');

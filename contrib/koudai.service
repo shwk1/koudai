@@ -10,7 +10,8 @@ ExecStart=%h/.local/bin/koudai
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
-PrivateTmp=true
+# PrivateTmp=true hides /tmp/.X11-unix (breaking xclip/xsel on X11). Uncomment on Wayland-only hosts:
+# PrivateTmp=true
 
 [Install]
 WantedBy=default.target

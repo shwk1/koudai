@@ -121,6 +121,12 @@ async fn serve_index() -> impl IntoResponse {
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
+    hdrs.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        ),
+    );
     resp
 }
 
@@ -162,6 +168,10 @@ async fn get_pair_redirect(
     resp.headers_mut().insert(header::SET_COOKIE, cookie);
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     Ok(resp)
 }
 

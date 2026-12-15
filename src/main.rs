@@ -45,6 +45,10 @@ fn parse_args() -> Result<CliArgs, String> {
                 print_help();
                 process::exit(0);
             }
+            "-V" | "--version" => {
+                println!("koudai {} \"{}\"", env!("CARGO_PKG_VERSION"), CODENAME);
+                process::exit(0);
+            }
             "--config" => {
                 let val = it.next().ok_or("--config requires a path")?;
                 args.config_path = PathBuf::from(val);
@@ -85,6 +89,7 @@ OPTIONS:
   --ephemeral       Keep session token only in RAM (re-pair on every restart)
   --rotate-token    Invalidate previously paired devices and generate a new token
   --init-config     Write default config.toml (if missing) and exit
+  -V, --version     Print version and exit
   -h, --help        Show this help",
         env!("CARGO_PKG_VERSION"),
         CODENAME
@@ -163,7 +168,21 @@ async fn main() {
             println!("tailscale:  http://{ts}:{}", cfg.port);
         }
         println!("clipboard:  {}", clip.backend_name());
-        println!("actions:    {}", cfg.actions.len());
+        let missing: Vec<&str> = cfg
+            .actions
+            .iter()
+            .map(|a| a.program.as_str())
+            .filter(|prog| !program_in_path(prog))
+            .collect();
+        if missing.is_empty() {
+            println!("actions:    {} (all binaries found)", cfg.actions.len());
+        } else {
+            println!(
+                "actions:    {} (missing in PATH: {})",
+                cfg.actions.len(),
+                missing.join(", ")
+            );
+        }
         if !writable {
             process::exit(1);
         }
@@ -295,7 +314,7 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
     let token = std::fs::read_to_string(&token_path)
         .map_err(|e| {
             format!(
-                "cannot read {} ({e}); is koudai running?",
+                "cannot read {} ({e}); is koudai running? (note: `koudai pair` is unavailable in --ephemeral mode; use + Device in the web UI)",
                 token_path.display()
             )
         })?
@@ -353,4 +372,15 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
     println!("fresh pairing code (valid 120s):");
     print_qr_block(&display_ip, cfg.port, code);
     Ok(())
+}
+
+fn program_in_path(prog: &str) -> bool {
+    let p = std::path::Path::new(prog);
+    if p.components().count() > 1 {
+        return p.is_file();
+    }
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| dir.join(prog).is_file())
 }

@@ -207,7 +207,7 @@ OPTIONS:
 
 ### Run as a systemd user service
 
-[`contrib/koudai.service`](contrib/koudai.service) is a user unit with `NoNewPrivileges` and `PrivateTmp`. Edit `ExecStart` to point at your binary (for example `%h/.cargo/bin/koudai` after `cargo install`), then:
+[`contrib/koudai.service`](contrib/koudai.service) is a user unit with `NoNewPrivileges=true` (`PrivateTmp=true` is commented out so X11 `/tmp/.X11-unix` remains reachable for `xclip`/`xsel`; uncomment it on Wayland-only hosts). Edit `ExecStart` to point at your binary (for example `%h/.cargo/bin/koudai` after `cargo install`), then:
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -218,9 +218,9 @@ systemctl --user enable --now koudai
 
 The pairing QR goes to the journal; read it with `journalctl --user -u koudai`, or just run `koudai pair`.
 
-### HTTPS with `tailscale serve`
+### HTTPS with `tailscale serve` (recommended on untrusted networks)
 
-To reach koudai from anywhere on your tailnet over HTTPS (which also enables the Service Worker and the `Secure` cookie flag), keep it on loopback and let Tailscale terminate TLS:
+Default LAN binding (`0.0.0.0:9876`) serves plain HTTP and is intended for a **trusted home LAN** only. On shared or untrusted Wi-Fi—and whenever you want the Service Worker and `Secure` cookies—bind to loopback and let Tailscale (or another TLS reverse proxy) terminate HTTPS:
 
 ```bash
 koudai --bind 127.0.0.1
