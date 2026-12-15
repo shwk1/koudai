@@ -1,6 +1,6 @@
 # Plan de Desarrollo — koudai
 
-Estado actual: **v1.1.0 "Sora"** (servidor Axum, auth QR de un solo uso, archivos con subida/descarga en streaming, portapapeles Wayland, botonera TOML allowlisted, subcomando `koudai pair`).
+Estado actual: **v1.1.1 "Sora"** (servidor Axum, auth QR de un solo uso, archivos con subida/descarga en streaming, portapapeles Wayland, botonera TOML allowlisted, subcomando `koudai pair`).
 
 ## Hito 1 — Experiencia diaria & PWA (`v0.3`)
 - **[H1-1]** Service Worker offline + indicador de conexión (`web/sw.js`, `web/index.html`) — paralelo con H1-3, H1-4, H1-5.
