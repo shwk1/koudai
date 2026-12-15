@@ -1,8 +1,8 @@
-use pocket_deck::auth::AuthState;
-use pocket_deck::clipboard::ClipboardBridge;
-use pocket_deck::config::{self, Config};
-use pocket_deck::files::ensure_shared_dir;
-use pocket_deck::{AppState, build_router};
+use koudai::auth::AuthState;
+use koudai::clipboard::ClipboardBridge;
+use koudai::config::{self, Config};
+use koudai::files::ensure_shared_dir;
+use koudai::{AppState, build_router};
 use qrcode::QrCode;
 use qrcode::render::unicode;
 use std::io::{Read, Write};
@@ -66,25 +66,28 @@ fn parse_args() -> Result<CliArgs, String> {
     Ok(args)
 }
 
+const CODENAME: &str = "Sora";
+
 fn print_help() {
     println!(
         "\
-pocket-deck {} — mobile ↔ Linux companion (PWA + files + clipboard + action deck)
+koudai {} \"{}\" — mobile ↔ Linux companion (PWA + files + clipboard + action deck)
 
 USAGE:
-  pocket-deck [OPTIONS]
-  pocket-deck pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
-  pocket-deck doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
+  koudai [OPTIONS]
+  koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
+  koudai doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
 
 OPTIONS:
-  --config <PATH>   Path to config.toml (default: ~/.config/pocket-deck/config.toml)
+  --config <PATH>   Path to config.toml (default: ~/.config/koudai/config.toml)
   --bind <IP>       Override bind IP (e.g. 127.0.0.1, 192.168.1.10, or Tailscale IP)
   --port <PORT>     Override port (default: 9876)
   --ephemeral       Keep session token only in RAM (re-pair on every restart)
   --rotate-token    Invalidate previously paired devices and generate a new token
   --init-config     Write default config.toml (if missing) and exit
   -h, --help        Show this help",
-        env!("CARGO_PKG_VERSION")
+        env!("CARGO_PKG_VERSION"),
+        CODENAME
     );
 }
 
@@ -130,14 +133,18 @@ async fn main() {
         let shared = cfg.resolved_shared_dir();
         let writable = ensure_shared_dir(&shared)
             .and_then(|dir| {
-                let probe = dir.join(".pocket-deck-doctor-probe");
+                let probe = dir.join(".koudai-doctor-probe");
                 std::fs::write(&probe, b"ok")
                     .and_then(|_| std::fs::remove_file(&probe))
                     .map_err(|e| e.to_string())
             })
             .is_ok();
         let clip = ClipboardBridge::new(true);
-        println!("pocket-deck {} doctor", env!("CARGO_PKG_VERSION"));
+        println!(
+            "koudai {} \"{}\" doctor",
+            env!("CARGO_PKG_VERSION"),
+            CODENAME
+        );
         println!("config:     {}", cli.config_path.display());
         println!(
             "shared dir: {} ({})",
@@ -210,7 +217,7 @@ async fn main() {
         ip if ip.is_unspecified() => detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string()),
         ip => ip.to_string(),
     };
-    println!("pocket-deck listening on http://{local_addr}");
+    println!("koudai listening on http://{local_addr}");
     println!("config:     {}", cli.config_path.display());
     println!("shared dir: {}", shared_dir.display());
     print_qr_block(&display_ip, local_addr.port(), &pair_code);
@@ -259,7 +266,7 @@ fn detect_tailscale_ip() -> Option<String> {
 
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
-    println!("\nshutting down pocket-deck...");
+    println!("\nshutting down koudai...");
 }
 
 fn print_qr_block(display_ip: &str, port: u16, pair_code: &str) {
@@ -285,7 +292,7 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
     let token = std::fs::read_to_string(&token_path)
         .map_err(|e| {
             format!(
-                "cannot read {} ({e}); is pocket-deck running?",
+                "cannot read {} ({e}); is koudai running?",
                 token_path.display()
             )
         })?
@@ -302,7 +309,7 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
         .map_err(|e| format!("invalid address {connect_ip}:{}: {e}", cfg.port))?;
 
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
-        .map_err(|e| format!("cannot connect to running pocket-deck at {addr}: {e}"))?;
+        .map_err(|e| format!("cannot connect to running koudai at {addr}: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
 
     let req = format!(

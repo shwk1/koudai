@@ -36,7 +36,7 @@ impl Default for Config {
         Self {
             bind: "0.0.0.0".to_string(),
             port: 9876,
-            shared_dir: "~/PocketDeck".to_string(),
+            shared_dir: "~/Koudai".to_string(),
             max_upload_mb: 200,
             actions: vec![
                 ActionConfig {
@@ -87,18 +87,18 @@ pub fn default_config_path() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
         && !xdg.is_empty()
     {
-        return PathBuf::from(xdg).join("pocket-deck/config.toml");
+        return PathBuf::from(xdg).join("koudai/config.toml");
     }
-    home_dir().join(".config/pocket-deck/config.toml")
+    home_dir().join(".config/koudai/config.toml")
 }
 
 pub fn default_state_dir() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_STATE_HOME")
         && !xdg.is_empty()
     {
-        return PathBuf::from(xdg).join("pocket-deck");
+        return PathBuf::from(xdg).join("koudai");
     }
-    home_dir().join(".local/state/pocket-deck")
+    home_dir().join(".local/state/koudai")
 }
 
 pub fn home_dir() -> PathBuf {
@@ -157,7 +157,7 @@ mod tests {
     fn expand_tilde_handles_home_and_relative() {
         let home = home_dir();
         assert_eq!(expand_tilde("~"), home);
-        assert_eq!(expand_tilde("~/PocketDeck"), home.join("PocketDeck"));
+        assert_eq!(expand_tilde("~/Koudai"), home.join("Koudai"));
         assert_eq!(expand_tilde("/tmp/pd"), PathBuf::from("/tmp/pd"));
     }
 }

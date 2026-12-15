@@ -1,8 +1,8 @@
-# pocket-deck
+# Koudai (口袋) — `v1.0.0 "Sora"`
 
 **Your phone as a remote control for your Linux box — no App Store, no Node, no cloud.**
 
-`pocket-deck` is a single Rust binary (~2.3 MB, `axum` + `tokio`) that serves an embedded Progressive Web App over your LAN or Tailscale tailnet. Pair your phone once by scanning a QR code, add the page to your home screen, and you get:
+`koudai` is a single Rust binary (~2.3 MB, `axum` + `tokio`) that serves an embedded Progressive Web App over your LAN or Tailscale tailnet. Pair your phone once by scanning a QR code, add the page to your home screen, and you get:
 
 - a **Deck** of one-tap buttons that run *allowlisted* commands, with live output,
 - **two-way file transfer** with a confined shared folder,
@@ -23,17 +23,17 @@ Real captures from iPhone Safari (installed as a PWA) and the pairing CLI. IPs, 
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/deck.webp" alt="Deck tab with allowlisted action buttons" width="200"> | <img src="docs/screenshots/deck-action-output.webp" alt="Deck tab showing streamed action output" width="200"> | <img src="docs/screenshots/files.webp" alt="Files tab with upload, filter and file list" width="200"> | <img src="docs/screenshots/clipboard.webp" alt="Clipboard tab to pull and push text" width="200"> |
 
-`pocket-deck pair` minting a fresh one-time code from the running server:
+`koudai pair` minting a fresh one-time code from the running server:
 
-<img src="docs/screenshots/pair-terminal.webp" alt="Terminal output of pocket-deck pair with redacted code, URLs and QR" width="420">
+<img src="docs/screenshots/pair-terminal.webp" alt="Terminal output of koudai pair with redacted code, URLs and QR" width="420">
 
 ## Features
 
 ### Pairing & security
 - **One-time QR pairing.** On startup the server prints a pairing URL, an `XXXX-XXXX` code and a terminal QR. Scanning it sets an `HttpOnly; SameSite=Strict` session cookie (`Secure` when served over HTTPS).
-- **`pocket-deck pair`** asks the running server for a fresh code (valid **120 s**) to pair another device, without restarting. The PWA's **+ Device** button does the same.
+- **`koudai pair`** asks the running server for a fresh code (valid **120 s**) to pair another device, without restarting. The PWA's **+ Device** button does the same.
 - **Brute-force lockout:** 5 failed pairing attempts lock pairing for 60 s.
-- **Persistent or ephemeral sessions:** the 256-bit session token lives in `~/.local/state/pocket-deck/session.token` (`0600`). Use `--ephemeral` to keep it in RAM only, or `--rotate-token` to log out every paired device.
+- **Persistent or ephemeral sessions:** the 256-bit session token lives in `~/.local/state/koudai/session.token` (`0600`). Use `--ephemeral` to keep it in RAM only, or `--rotate-token` to log out every paired device.
 
 ### Deck (allowlisted actions)
 - Buttons are declared in `config.toml` as `program` + `args` and executed with `Command::new(program).args(args)`. There is no shell, so no interpolation or injection.
@@ -43,7 +43,7 @@ Real captures from iPhone Safari (installed as a PWA) and the pairing CLI. IPs, 
 
 ### Files
 - Upload from the phone with a **progress bar**; uploads are streamed to disk (temp file + atomic rename, unique names on collision).
-- List, **filter**, download and delete files inside `shared_dir` only (default `~/PocketDeck`).
+- List, **filter**, download and delete files inside `shared_dir` only (default `~/Koudai`).
 - Uploads are capped by `max_upload_mb`.
 
 ### Clipboard
@@ -76,7 +76,7 @@ flowchart LR
     subgraph Net["Untrusted network<br/>LAN Wi-Fi / Tailscale tailnet"]
     end
 
-    subgraph Host["Linux / macOS host — single pocket-deck binary"]
+    subgraph Host["Linux / macOS host — single koudai binary"]
         Static["Static assets<br/>embedded via include_str!"]
         Pair["/pair, /api/pair<br/>one-time code + 5-try lockout"]
         CSRF{{"Same-origin check<br/>Origin / Sec-Fetch-Site<br/>(non-GET requests)"}}
@@ -114,18 +114,18 @@ flowchart LR
 cargo install --path .
 ```
 
-This puts `pocket-deck` in `~/.cargo/bin`. A release build without installing:
+This puts `koudai` in `~/.cargo/bin`. A release build without installing:
 
 ```bash
 cargo build --release
-./target/release/pocket-deck
+./target/release/koudai
 ```
 
 ### With Nix (flakes)
 
 ```bash
 nix build
-./result/bin/pocket-deck
+./result/bin/koudai
 ```
 
 Or run it directly with `nix run .`, or open a dev shell (`rustc`, `cargo`, `clippy`, `rustfmt`) with `nix develop`. The flake builds for `x86_64-linux`, `aarch64-linux`, `x86_64-darwin` and `aarch64-darwin`.
@@ -140,17 +140,17 @@ Or run it directly with `nix run .`, or open a dev shell (`rustc`, `cargo`, `cli
 
 ### 1. Configure
 
-On first run `pocket-deck` creates `~/.config/pocket-deck/config.toml` (respecting `XDG_CONFIG_HOME`) and the shared folder. To start from the annotated example instead:
+On first run `koudai` creates `~/.config/koudai/config.toml` (respecting `XDG_CONFIG_HOME`) and the shared folder. To start from the annotated example instead:
 
 ```bash
-mkdir -p ~/.config/pocket-deck
-cp config.example.toml ~/.config/pocket-deck/config.toml
+mkdir -p ~/.config/koudai
+cp config.example.toml ~/.config/koudai/config.toml
 ```
 
 Or write the built-in defaults and exit:
 
 ```bash
-pocket-deck --init-config
+koudai --init-config
 ```
 
 A minimal action looks like this (see [`config.example.toml`](config.example.toml) for more):
@@ -158,7 +158,7 @@ A minimal action looks like this (see [`config.example.toml`](config.example.tom
 ```toml
 bind = "0.0.0.0"
 port = 9876
-shared_dir = "~/PocketDeck"
+shared_dir = "~/Koudai"
 max_upload_mb = 200
 
 [[actions]]
@@ -176,7 +176,7 @@ confirm = false
 ### 2. Run and pair
 
 ```bash
-pocket-deck
+koudai
 ```
 
 The server prints its listen address, config path, shared folder, a pairing code, a pairing URL (plus a Tailscale URL when `tailscale` is installed) and a QR code. Scan the QR with your phone camera, or open the app and type the code. Then, in iOS Safari, use **Share → Add to Home Screen** (Android Chrome: **Install app**).
@@ -184,18 +184,18 @@ The server prints its listen address, config path, shared folder, a pairing code
 To pair another device later while the server is running:
 
 ```bash
-pocket-deck pair
+koudai pair
 ```
 
 ### CLI reference
 
 ```text
 USAGE:
-  pocket-deck [OPTIONS]
-  pocket-deck pair [OPTIONS]   Mint a fresh 120s pairing code & QR from the running server
+  koudai [OPTIONS]
+  koudai pair [OPTIONS]   Mint a fresh 120s pairing code & QR from the running server
 
 OPTIONS:
-  --config <PATH>   Path to config.toml (default: ~/.config/pocket-deck/config.toml)
+  --config <PATH>   Path to config.toml (default: ~/.config/koudai/config.toml)
   --bind <IP>       Override bind IP (e.g. 127.0.0.1, 192.168.1.10, or Tailscale IP)
   --port <PORT>     Override port (default: 9876)
   --ephemeral       Keep session token only in RAM (re-pair on every restart)
@@ -206,27 +206,27 @@ OPTIONS:
 
 ### Run as a systemd user service
 
-[`contrib/pocket-deck.service`](contrib/pocket-deck.service) is a user unit with `NoNewPrivileges` and `PrivateTmp`. Edit `ExecStart` to point at your binary (for example `%h/.cargo/bin/pocket-deck` after `cargo install`), then:
+[`contrib/koudai.service`](contrib/koudai.service) is a user unit with `NoNewPrivileges` and `PrivateTmp`. Edit `ExecStart` to point at your binary (for example `%h/.cargo/bin/koudai` after `cargo install`), then:
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp contrib/pocket-deck.service ~/.config/systemd/user/
+cp contrib/koudai.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now pocket-deck
+systemctl --user enable --now koudai
 ```
 
-The pairing QR goes to the journal; read it with `journalctl --user -u pocket-deck`, or just run `pocket-deck pair`.
+The pairing QR goes to the journal; read it with `journalctl --user -u koudai`, or just run `koudai pair`.
 
 ### HTTPS with `tailscale serve`
 
-To reach pocket-deck from anywhere on your tailnet over HTTPS (which also enables the Service Worker and the `Secure` cookie flag), keep it on loopback and let Tailscale terminate TLS:
+To reach koudai from anywhere on your tailnet over HTTPS (which also enables the Service Worker and the `Secure` cookie flag), keep it on loopback and let Tailscale terminate TLS:
 
 ```bash
-pocket-deck --bind 127.0.0.1
+koudai --bind 127.0.0.1
 tailscale serve --bg 9876
 ```
 
-Open `https://<machine-name>.<your-tailnet>.ts.net` on the phone and enter the code from `pocket-deck pair`. (The printed pairing URLs point at the loopback address in this mode, so type the code instead of scanning the QR.) Stop serving with `tailscale serve --https=443 off`.
+Open `https://<machine-name>.<your-tailnet>.ts.net` on the phone and enter the code from `koudai pair`. (The printed pairing URLs point at the loopback address in this mode, so type the code instead of scanning the QR.) Stop serving with `tailscale serve --https=443 off`.
 
 > `tailscale serve` only exposes the app inside your tailnet. Do **not** use `tailscale funnel` for this: that publishes it to the public internet.
 

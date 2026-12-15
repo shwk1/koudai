@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocket-deck-shell-v1';
+const CACHE_NAME = 'koudai-shell-v1';
 const SHELL_ASSETS = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

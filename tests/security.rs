@@ -1,10 +1,10 @@
 //! ADR 0002 security-boundary regression suite (issue #8).
 //! Every test boots a real router on an ephemeral port and speaks raw HTTP.
 
-use pocket_deck::auth::AuthState;
-use pocket_deck::clipboard::ClipboardBridge;
-use pocket_deck::config::Config;
-use pocket_deck::{AppState, build_router};
+use koudai::auth::AuthState;
+use koudai::clipboard::ClipboardBridge;
+use koudai::config::Config;
+use koudai::{AppState, build_router};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,7 +32,7 @@ impl Drop for Harness {
 
 async fn harness(max_upload_mb: usize) -> Harness {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let root = std::env::temp_dir().join(format!("pocket-deck-sec-{}-{n}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("koudai-sec-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let shared = root.join("shared");
     let outside = root.join("outside");

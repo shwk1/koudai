@@ -1,7 +1,7 @@
-use pocket_deck::auth::AuthState;
-use pocket_deck::clipboard::ClipboardBridge;
-use pocket_deck::config::{ActionConfig, Config};
-use pocket_deck::{AppState, build_router};
+use koudai::auth::AuthState;
+use koudai::clipboard::ClipboardBridge;
+use koudai::config::{ActionConfig, Config};
+use koudai::{AppState, build_router};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -73,7 +73,7 @@ fn http_req(
 
 #[tokio::test]
 async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
-    let tmp = std::env::temp_dir().join(format!("pocket-deck-e2e-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("koudai-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let shared_dir = std::fs::canonicalize(&tmp).unwrap();
@@ -122,7 +122,7 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
         ct.contains("application/javascript"),
         "unexpected content-type: {ct}"
     );
-    assert!(String::from_utf8_lossy(&r.body).contains("pocket-deck-shell-v1"));
+    assert!(String::from_utf8_lossy(&r.body).contains("koudai-shell-v1"));
 
     // 1. Unauthenticated API access is rejected
     let r = send_raw(addr, &http_req("GET", "/api/me", addr, &[], &[])).await;
@@ -352,7 +352,7 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
 /// even though the route-level body limit trips before the per-file byte counter.
 #[tokio::test]
 async fn oversized_upload_is_413_and_leaves_no_temp_file() {
-    let tmp = std::env::temp_dir().join(format!("pocket-deck-e2e-413-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("koudai-e2e-413-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let shared_dir = std::fs::canonicalize(&tmp).unwrap();

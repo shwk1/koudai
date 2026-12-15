@@ -1,4 +1,4 @@
-# Instrucciones para agentes — pocket-deck
+# Instrucciones para agentes — koudai
 
 Lee `AGENTS.md` como fuente de verdad operativa junto con `docs/PLAN.md` y `docs/adr/`.
 

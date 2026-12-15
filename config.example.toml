@@ -1,9 +1,9 @@
-# pocket-deck example configuration
-# Copy to ~/.config/pocket-deck/config.toml (or run `pocket-deck --init-config`).
+# koudai example configuration
+# Copy to ~/.config/koudai/config.toml (or run `koudai --init-config`).
 
 bind = "0.0.0.0"
 port = 9876
-shared_dir = "~/PocketDeck"
+shared_dir = "~/Koudai"
 max_upload_mb = 200
 
 # Actions run directly via Command::new(program).args(args) — never through a shell.

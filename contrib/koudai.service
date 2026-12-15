@@ -1,0 +1,16 @@
+[Unit]
+Description=Koudai — mobile <-> Linux companion server
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust to the path where you installed koudai (e.g. %h/.cargo/bin/koudai or /run/current-system/sw/bin/koudai)
+ExecStart=%h/.local/bin/koudai
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

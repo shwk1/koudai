@@ -194,7 +194,7 @@ MemAvailable:   16384000 kB
 
     #[test]
     fn detects_only_a_suspended_nvidia_display_controller() {
-        let root = std::env::temp_dir().join(format!("pocket-deck-pci-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("koudai-pci-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
 
         assert!(

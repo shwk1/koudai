@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon.svg">
-  <title>Pocket Deck</title>
+  <title>Koudai</title>
   <style>
     :root {
       color-scheme: dark;
@@ -263,7 +263,7 @@
 
   <div id="error-view" class="card hidden" style="max-width:420px;margin:48px auto;">
     <h2 style="margin:0 0 8px 0;font-size:18px;">Cannot reach PC</h2>
-    <p id="error-msg" class="muted" style="margin:0 0 14px 0;">Pocket Deck server is unreachable. Check Wi-Fi or Tailscale and retry.</p>
+    <p id="error-msg" class="muted" style="margin:0 0 14px 0;">Koudai server is unreachable. Check Wi-Fi or Tailscale and retry.</p>
     <button id="btn-retry" class="primary" style="width:100%;">Retry connection</button>
   </div>
 
@@ -278,7 +278,7 @@
 
   <div id="app-view" class="app-shell hidden">
     <header>
-      <h1>Pocket Deck <span id="net-badge" class="net-badge"><span class="net-dot" aria-hidden="true"></span><span id="net-label">Online</span></span></h1>
+      <h1>Koudai <span id="net-badge" class="net-badge"><span class="net-dot" aria-hidden="true"></span><span id="net-label">Online</span></span></h1>
       <div class="hdr-actions">
         <button class="small" id="btn-pair-new" title="Mint pairing code">+ Device</button>
         <button class="small danger" id="btn-logout">Lock</button>
@@ -949,7 +949,7 @@
         startStatusPolling();
       } catch (err) {
         if (err && err.message === 'Unauthorized') return;
-        showError((err && err.message) ? err.message : 'Unable to connect to Pocket Deck.');
+        showError((err && err.message) ? err.message : 'Unable to connect to Koudai.');
       }
     }
 

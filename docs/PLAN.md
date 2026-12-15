@@ -1,6 +1,6 @@
-# Plan de Desarrollo — pocket-deck
+# Plan de Desarrollo — koudai
 
-Estado actual: **v0.2.0** (servidor Axum, auth QR de un solo uso, archivos con subida/descarga en streaming, portapapeles Wayland, botonera TOML allowlisted, subcomando `pocket-deck pair`).
+Estado actual: **v1.0.0 "Sora"** (servidor Axum, auth QR de un solo uso, archivos con subida/descarga en streaming, portapapeles Wayland, botonera TOML allowlisted, subcomando `koudai pair`).
 
 ## Hito 1 — Experiencia diaria & PWA (`v0.3`)
 - **[H1-1]** Service Worker offline + indicador de conexión (`web/sw.js`, `web/index.html`) — paralelo con H1-3, H1-4, H1-5.
@@ -10,7 +10,7 @@ Estado actual: **v0.2.0** (servidor Axum, auth QR de un solo uso, archivos con s
 - **[H1-5]** Portapapeles multi-entorno: Wayland + X11 + macOS (`src/clipboard.rs`) — paralelo.
 
 ## Hito 2 — Empaquetado, CI & Seguridad (`v0.4`)
-- **[H2-1]** `flake.nix` + `contrib/pocket-deck.service` + `config.example.toml` — paralelo.
+- **[H2-1]** `flake.nix` + `contrib/koudai.service` + `config.example.toml` — paralelo.
 - **[H2-2]** GitHub Actions CI (`fmt`, `clippy -D warnings`, `test`, release build) — paralelo.
 - **[H2-3]** Tests de seguridad y bordes (`tests/security.rs`) — paralelo.
 

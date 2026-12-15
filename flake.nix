@@ -1,5 +1,5 @@
 {
-  description = "pocket-deck: zero-app-store mobile <-> Linux companion over LAN/Tailscale";
+  description = "koudai: zero-app-store mobile <-> Linux companion over LAN/Tailscale";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -12,19 +12,19 @@
     in
     {
       packages = forAllSystems (pkgs: rec {
-        pocket-deck = pkgs.rustPlatform.buildRustPackage {
-          pname = "pocket-deck";
-          version = "0.2.0";
+        koudai = pkgs.rustPlatform.buildRustPackage {
+          pname = "koudai";
+          version = "1.0.0";
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
 
           meta = with pkgs.lib; {
             description = "Single-binary Rust mobile <-> Linux companion with embedded PWA";
             license = licenses.mit;
-            mainProgram = "pocket-deck";
+            mainProgram = "koudai";
           };
         };
-        default = pocket-deck;
+        default = koudai;
       });
 
       devShells = forAllSystems (pkgs: {

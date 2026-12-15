@@ -1,4 +1,4 @@
-# Agent Instructions — pocket-deck
+# Agent Instructions — koudai
 
 - **Source of truth:** `docs/PLAN.md` (roadmap & parallel tracks) and `docs/adr/` (architecture & security decisions). Do not invent unrequested scope.
 - **Language & style:** Idiomatic Rust (edition 2024), minimal dependencies, zero runtime JS/Node build step. Frontend lives in `web/` and is embedded via `include_str!`.
@@ -14,4 +14,4 @@
   3. `cargo test`
   4. Real-consumer check against compiled binary when changing HTTP/CLI behavior.
 - **Out of scope:** Multi-user RBAC, cloud relay servers, native iOS/Android app store builds, arbitrary remote shell access.
-- **Issue tracker:** GitHub Issues (`shwk1/pocket-deck`) via `gh`. Labels: `ready-for-agent`, `ready-for-human`, `hito-1`, `hito-2`, `hito-3`.
+- **Issue tracker:** GitHub Issues (`shwk1/koudai`) via `gh`. Labels: `ready-for-agent`, `ready-for-human`, `hito-1`, `hito-2`, `hito-3`.
