@@ -276,7 +276,23 @@
     </div>
 
     <div role="tabpanel" class="tab-panel hidden" id="panel-status" aria-labelledby="tab-status" tabindex="0">
-      <div class="card soon"><h2>Status</h2><div class="muted">Coming soon.</div></div>
+      <style>
+        .st-row { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+        .st-row:last-child { border-bottom: 0; }
+        .st-k { color: var(--muted); }
+        .st-v { word-break: break-all; }
+        .st-v.good { color: var(--ok); }
+        .st-v.bad { color: #ff9c97; }
+        .st-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+        .st-head h2 { margin: 0; }
+      </style>
+      <div class="card">
+        <div class="st-head"><h2>Phone server</h2><button type="button" class="small" id="st-refresh">Refresh</button></div>
+        <div id="st-msg" class="msg hidden"></div>
+        <div id="st-server"><div class="muted">Loading…</div></div>
+      </div>
+      <div class="card"><h2>Diagnostics</h2><div id="st-doctor"><div class="muted">Loading…</div></div></div>
+      <div class="card"><h2>Actions</h2><div id="st-actions"><div class="muted">Loading…</div></div></div>
     </div>
 
     <div role="tabpanel" class="tab-panel hidden" id="panel-pair" aria-labelledby="tab-pair" tabindex="0">
@@ -735,6 +751,57 @@
       refresh();
     }
     load();
+
+    // ---- Status tab (read-only; GET /api/admin/status, same data as `koudai doctor`) ----
+    const stEl = { msg: $('st-msg'), server: $('st-server'), doctor: $('st-doctor'), actions: $('st-actions'), btn: $('st-refresh') };
+    function stRow(parent, k, v, cls) {
+      const row = document.createElement('div'); row.className = 'st-row';
+      const a = document.createElement('div'); a.className = 'st-k'; a.textContent = k;
+      const b = document.createElement('div'); b.className = 'st-v' + (cls ? ' ' + cls : ''); b.textContent = v;
+      row.append(a, b); parent.appendChild(row);
+    }
+    function stFill(node, rows) {
+      node.textContent = '';
+      rows.forEach((r) => stRow(node, r[0], r[1], r[2]));
+    }
+    function stRender(d) {
+      const sv = d.server || {};
+      const rows = [['State', sv.running ? 'Running' : 'Not running', sv.running ? 'good' : 'bad']];
+      if (sv.running) {
+        rows.push(['PID', String(sv.pid)]);
+        rows.push(['Listening on', sv.bind + ':' + sv.port]);
+        rows.push(['Server version', sv.version]);
+        rows.push(['Started', new Date(sv.started_at * 1000).toLocaleString()]);
+      }
+      if (sv.detail) rows.push(['Note', sv.detail]);
+      stFill(stEl.server, rows);
+      stFill(stEl.doctor, [
+        ['Version', 'koudai ' + d.version + ' “' + d.codename + '”'],
+        ['Config', d.config_path],
+        ['Shared dir', d.shared_dir + (d.shared_dir_writable ? ' (ok, writable)' : ' (NOT writable)'), d.shared_dir_writable ? '' : 'bad'],
+        ['Bind', d.bind + ':' + d.port],
+        ['LAN URL', d.lan_url || 'not detected'],
+        ['Tailscale URL', d.tailscale_url || 'not detected'],
+        ['Clipboard', d.clipboard_backend],
+      ]);
+      const miss = d.actions.filter((a) => !a.found).length;
+      const rows2 = [['Summary', d.actions.length + ' configured, ' + (miss ? miss + ' missing in PATH' : 'all binaries found'), miss ? 'bad' : 'good']];
+      d.actions.forEach((a) => rows2.push([a.id, a.program + (a.found ? ' — found' : ' — missing'), a.found ? '' : 'bad']));
+      stFill(stEl.actions, rows2);
+    }
+    async function loadStatus() {
+      stEl.btn.disabled = true;
+      const r = await api('GET', '/api/admin/status');
+      stEl.btn.disabled = false;
+      if (r.status === 200 && r.data) {
+        hideMsg(stEl.msg);
+        stRender(r.data);
+      } else if (r.status !== 401) {
+        showMsg(stEl.msg, 'err', r.netError ? 'Could not reach the admin server.' : 'Could not load status (' + ((r.data && r.data.error) || 'error ' + r.status) + ').');
+      }
+    }
+    stEl.btn.addEventListener('click', loadStatus);
+    tabHooks.status = loadStatus;
   })();
   </script>
 </body>

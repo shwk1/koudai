@@ -6,8 +6,6 @@
 //! loopback, "is the peer local" proves nothing here; access instead needs a single-use
 //! token (printed to the terminal), plus Host/Origin checks against DNS rebinding and CSRF.
 
-mod pair;
-
 use crate::actions;
 use crate::config::{self, ActionConfig};
 use axum::extract::{Query, Request, State};
@@ -21,17 +19,21 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use subtle::ConstantTimeEq;
 
+mod pair;
+mod settings;
+mod status;
+
 const ADMIN_HTML: &str = include_str!("../web/admin.html");
 const COOKIE: &str = "kd_admin";
 
 pub struct AdminState {
     config_path: PathBuf,
+    /// Where the live server leaves `running.json`.
+    state_dir: PathBuf,
     /// Redeemable once at `/login`; afterwards only the session cookie works.
     login_token: Mutex<Option<String>>,
     session: String,
     port: u16,
-    /// Where the running server keeps `running.json` and `session.token`.
-    state_dir: PathBuf,
 }
 
 fn random_hex(n: usize) -> Result<String, String> {
@@ -48,6 +50,7 @@ pub fn router(config_path: PathBuf, port: u16) -> Result<(Router, String), Strin
     router_with_state_dir(config_path, port, config::default_state_dir())
 }
 
+/// Same as [`router`] with an explicit state dir (tests, or a server started with another one).
 pub fn router_with_state_dir(
     config_path: PathBuf,
     port: u16,
@@ -56,15 +59,20 @@ pub fn router_with_state_dir(
     let login = random_hex(24)?;
     let state = Arc::new(AdminState {
         config_path,
+        state_dir,
         login_token: Mutex::new(Some(login.clone())),
         session: random_hex(32)?,
         port,
-        state_dir,
     });
     let api = Router::new()
         .route("/api/admin/actions", get(get_actions).put(put_actions))
         .route("/api/admin/test", post(post_test))
         .route("/api/admin/pair", post(pair::post_pair))
+        .route(
+            "/api/admin/settings",
+            get(settings::get_settings).put(settings::put_settings),
+        )
+        .route("/api/admin/status", get(status::get_status))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
