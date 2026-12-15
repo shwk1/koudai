@@ -182,7 +182,8 @@ pub fn load_actions(path: &Path) -> Result<Vec<ActionConfig>, String> {
 
 /// Replace the `[[actions]]` tables of `path`, keeping everything before the first one
 /// (bind, port, comments) verbatim. The old file is kept as `<path>.bak`; comments placed
-/// between actions are not preserved (shortcut: no `toml_edit` dependency for a few lines).
+/// between actions are not preserved (shortcut: `toml_edit` is a dependency now, so this could keep
+/// them too; upgrade when someone asks).
 pub fn save_actions(path: &Path, actions: &[ActionConfig]) -> Result<(), String> {
     validate_actions(actions)?;
     let old = fs::read_to_string(path)
@@ -199,13 +200,104 @@ pub fn save_actions(path: &Path, actions: &[ActionConfig]) -> Result<(), String>
     let body = toml::to_string_pretty(&Out { actions })
         .map_err(|e| format!("failed to serialize actions: {e}"))?;
     let new = format!("{}\n\n{body}", header.trim_end());
-    // Self-check: never write something the server would refuse to start with.
-    toml::from_str::<Config>(&new).map_err(|e| format!("refusing to write invalid config: {e}"))?;
+    commit_config(path, &new)
+}
+
+/// Self-check, `.bak` copy, atomic tmp+rename: shared by every writer of `config.toml`.
+fn commit_config(path: &Path, new: &str) -> Result<(), String> {
+    // Never write something the server would refuse to start with.
+    toml::from_str::<Config>(new).map_err(|e| format!("refusing to write invalid config: {e}"))?;
     let bak = PathBuf::from(format!("{}.bak", path.display()));
     fs::copy(path, &bak).map_err(|e| format!("failed to back up config: {e}"))?;
     let tmp = PathBuf::from(format!("{}.tmp", path.display()));
     fs::write(&tmp, new).map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|e| format!("failed to replace config: {e}"))
+}
+
+const MAX_UPLOAD_MB_LIMIT: usize = 1_048_576; // 1 TiB: a sanity bound, not a policy
+
+/// The four settings the admin panel edits besides the actions (ADR 0004).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct GeneralSettings {
+    pub bind: String,
+    pub port: u16,
+    pub shared_dir: String,
+    pub max_upload_mb: usize,
+}
+
+impl From<&Config> for GeneralSettings {
+    fn from(c: &Config) -> Self {
+        Self {
+            bind: c.bind.clone(),
+            port: c.port,
+            shared_dir: c.shared_dir.clone(),
+            max_upload_mb: c.max_upload_mb,
+        }
+    }
+}
+
+/// Reject, never silently fix: the panel shows this message next to the field.
+pub fn validate_settings(s: &GeneralSettings) -> Result<(), String> {
+    s.bind
+        .trim_matches(['[', ']'])
+        .parse::<IpAddr>()
+        .map_err(|_| format!("bind {:?} is not an IP address", s.bind))?;
+    if s.port == 0 {
+        return Err("port must be 1-65535".into());
+    }
+    if !(1..=MAX_UPLOAD_MB_LIMIT).contains(&s.max_upload_mb) {
+        return Err(format!("max_upload_mb must be 1-{MAX_UPLOAD_MB_LIMIT}"));
+    }
+    let raw = s.shared_dir.trim();
+    if raw.is_empty() {
+        return Err("shared_dir cannot be empty".into());
+    }
+    let dir = expand_tilde(raw);
+    if !dir.is_absolute() {
+        return Err("shared_dir must be an absolute path or start with ~/".into());
+    }
+    if dir.components().count() <= 1 {
+        return Err("shared_dir cannot be the filesystem root".into());
+    }
+    if dir.exists() {
+        if !dir.is_dir() {
+            return Err(format!("{} is not a directory", dir.display()));
+        }
+    } else if !dir.parent().is_some_and(Path::is_dir) {
+        // The server creates the folder at startup, but not its parents.
+        return Err(format!("the parent of {} does not exist", dir.display()));
+    }
+    Ok(())
+}
+
+/// Rewrite only `bind`, `port`, `shared_dir` and `max_upload_mb` in `path`, keeping every
+/// comment, the key order and the `[[actions]]` tables untouched. Same safety net as
+/// `save_actions` (`.bak`, atomic rename, parse-back self-check).
+pub fn save_settings(path: &Path, settings: &GeneralSettings) -> Result<(), String> {
+    use toml_edit::{DocumentMut, Item, value};
+    validate_settings(settings)?;
+    let old = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
+    let mut doc: DocumentMut = old
+        .parse()
+        .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?;
+    let max_upload = i64::try_from(settings.max_upload_mb).map_err(|e| e.to_string())?;
+    let fields = [
+        ("bind", value(settings.bind.as_str())),
+        ("port", value(i64::from(settings.port))),
+        ("shared_dir", value(settings.shared_dir.as_str())),
+        ("max_upload_mb", value(max_upload)),
+    ];
+    for (key, mut new) in fields {
+        // Keep a trailing comment on the same line (`port = 1 # why`).
+        if let Some(Item::Value(old)) = doc.get(key)
+            && let Some(v) = new.as_value_mut()
+        {
+            *v.decor_mut() = old.decor().clone();
+        }
+        doc[key] = new;
+    }
+    commit_config(path, &doc.to_string())
 }
 
 /// `--init-config`: write the defaults only if `path` does not exist. Returns whether it wrote.
@@ -336,5 +428,157 @@ mod tests {
         assert_eq!(expand_tilde("~"), home);
         assert_eq!(expand_tilde("~/Koudai"), home.join("Koudai"));
         assert_eq!(expand_tilde("/tmp/pd"), PathBuf::from("/tmp/pd"));
+    }
+
+    fn settings_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("koudai-set-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn good(dir: &Path) -> GeneralSettings {
+        GeneralSettings {
+            bind: "127.0.0.1".into(),
+            port: 4321,
+            shared_dir: dir.display().to_string(),
+            max_upload_mb: 2048,
+        }
+    }
+
+    #[test]
+    fn save_settings_keeps_comments_actions_and_backs_up() {
+        let dir = settings_dir("ok");
+        let p = dir.join("config.toml");
+        let raw = "# top comment\nbind = \"0.0.0.0\" # lan\nport = 9876\n# where files live\nshared_dir = \"~/Koudai\"\nmax_upload_mb = 200\n\n# my deck\n[[actions]]\nid = \"a\"\nlabel = \"A\"\nprogram = \"true\"\n";
+        std::fs::write(&p, raw).unwrap();
+        save_settings(&p, &good(&dir)).unwrap();
+        let new = std::fs::read_to_string(&p).unwrap();
+        for keep in [
+            "# top comment",
+            "# lan",
+            "# where files live",
+            "# my deck",
+            "id = \"a\"",
+        ] {
+            assert!(new.contains(keep), "lost {keep:?} in:\n{new}");
+        }
+        let cfg: Config = toml::from_str(&new).unwrap();
+        assert_eq!(GeneralSettings::from(&cfg), good(&dir));
+        assert_eq!(cfg.actions.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.toml.bak")).unwrap(),
+            raw
+        );
+    }
+
+    #[test]
+    fn save_settings_adds_a_missing_key_before_the_tables() {
+        let dir = settings_dir("missing");
+        let p = dir.join("config.toml");
+        std::fs::write(
+            &p,
+            "port = 1\n\n[[actions]]\nid = \"a\"\nlabel = \"A\"\nprogram = \"true\"\n",
+        )
+        .unwrap();
+        save_settings(&p, &good(&dir)).unwrap();
+        let cfg: Config = toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(cfg.max_upload_mb, 2048);
+        assert_eq!(cfg.actions[0].id, "a");
+    }
+
+    #[test]
+    fn invalid_settings_are_rejected_and_leave_the_file_untouched() {
+        let dir = settings_dir("bad");
+        let p = dir.join("config.toml");
+        let raw = "port = 1\n";
+        std::fs::write(&p, raw).unwrap();
+        let file = dir.join("a-file");
+        std::fs::write(&file, "x").unwrap();
+        let cases: Vec<(&str, GeneralSettings)> = vec![
+            (
+                "bind",
+                GeneralSettings {
+                    bind: "not-an-ip".into(),
+                    ..good(&dir)
+                },
+            ),
+            (
+                "port",
+                GeneralSettings {
+                    port: 0,
+                    ..good(&dir)
+                },
+            ),
+            (
+                "upload zero",
+                GeneralSettings {
+                    max_upload_mb: 0,
+                    ..good(&dir)
+                },
+            ),
+            (
+                "upload huge",
+                GeneralSettings {
+                    max_upload_mb: MAX_UPLOAD_MB_LIMIT + 1,
+                    ..good(&dir)
+                },
+            ),
+            (
+                "empty dir",
+                GeneralSettings {
+                    shared_dir: "  ".into(),
+                    ..good(&dir)
+                },
+            ),
+            (
+                "relative dir",
+                GeneralSettings {
+                    shared_dir: "files".into(),
+                    ..good(&dir)
+                },
+            ),
+            (
+                "root",
+                GeneralSettings {
+                    shared_dir: "/".into(),
+                    ..good(&dir)
+                },
+            ),
+            (
+                "a file",
+                GeneralSettings {
+                    shared_dir: file.display().to_string(),
+                    ..good(&dir)
+                },
+            ),
+            (
+                "no parent",
+                GeneralSettings {
+                    shared_dir: dir.join("x/y").display().to_string(),
+                    ..good(&dir)
+                },
+            ),
+        ];
+        for (name, s) in cases {
+            assert!(save_settings(&p, &s).is_err(), "{name} was accepted");
+            assert_eq!(
+                std::fs::read_to_string(&p).unwrap(),
+                raw,
+                "{name} touched the file"
+            );
+        }
+        assert!(!dir.join("config.toml.bak").exists());
+        // Brackets around an IPv6 bind are tolerated, like `socket_addr`.
+        let v6 = GeneralSettings {
+            bind: "[::1]".into(),
+            ..good(&dir)
+        };
+        assert!(validate_settings(&v6).is_ok());
+        // A folder that does not exist yet is fine when its parent does.
+        let fresh = GeneralSettings {
+            shared_dir: dir.join("new").display().to_string(),
+            ..good(&dir)
+        };
+        assert!(validate_settings(&fresh).is_ok());
     }
 }
