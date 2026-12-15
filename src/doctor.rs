@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::net::{IpAddr, UdpSocket};
 use std::path::Path;
 
-pub const CODENAME: &str = "Kaze";
+pub const CODENAME: &str = "Akari";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DoctorAction {

@@ -1,6 +1,6 @@
 # Development Plan — koudai
 
-Current status: **v1.1.3 "Kaze"** (Axum server, single-use QR auth, files with streaming upload/download, Wayland clipboard, allowlisted TOML button deck, `koudai pair` subcommand).
+Current status: **v1.2.0 "Akari"** (Axum server, single-use QR auth, files with streaming upload/download, Wayland clipboard, allowlisted TOML button deck, `koudai pair` subcommand).
 
 ## Milestone 1 — Daily experience & PWA (`v0.3`)
 - **[H1-1]** Offline Service Worker + connection indicator (`web/sw.js`, `web/index.html`) — parallel with H1-3, H1-4, H1-5.
@@ -18,7 +18,7 @@ Current status: **v1.1.3 "Kaze"** (Axum server, single-use QR auth, files with s
 - **[H3-1]** Final README in English + architecture diagram + `LICENSE` — *blocked by M1 and M2*.
 - **[H3-2]** Real screenshots from an iPhone + terminal GIF + publish the repository — *human*.
 
-## Milestone 4 — Full admin panel (`v1.2`)
+## Milestone 4 — Full admin panel (`v1.2`, done)
 Goal: configure Koudai entirely from `koudai admin`, so people never edit `config.toml` or use the terminal. Design in [ADR 0004](adr/0004-admin-general-settings.md); the panel stays a separate loopback-only process (ADR 0003).
 - **[M4-1]** Validated, comment-preserving writer for general settings (`src/config.rs`) — #79 — parallel with M4-2, M4-4.
 - **[M4-2]** Running-config snapshot `running.json` to show "restart required" (`src/main.rs`) — #80 — parallel.

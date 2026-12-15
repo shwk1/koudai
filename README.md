@@ -1,4 +1,4 @@
-# Koudai (口袋) — `v1.1.3 "Kaze"`
+# Koudai (口袋) — `v1.2.0 "Akari"`
 
 **Your phone as a remote control for your Linux box — no App Store, no Node, no cloud.**
 
@@ -17,11 +17,17 @@ Why it's different:
 
 ## Screenshots
 
-Real captures from iPhone Safari (installed as a PWA) and the pairing CLI. IPs, pairing code and QR are redacted.
+Real captures from iPhone Safari (installed as a PWA), the pairing CLI and the admin panel. IPs, pairing code and QR are redacted.
 
 | Deck | Action output | Files | Clipboard |
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/deck.webp" alt="Deck tab with allowlisted action buttons" width="200"> | <img src="docs/screenshots/deck-action-output.webp" alt="Deck tab showing streamed action output" width="200"> | <img src="docs/screenshots/files.webp" alt="Files tab with upload, filter and file list" width="200"> | <img src="docs/screenshots/clipboard.webp" alt="Clipboard tab to pull and push text" width="200"> |
+
+`koudai admin`, the local admin panel (demo data):
+
+| Deck | General | Status |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/admin-deck.webp" alt="Admin panel Deck tab with the button list and editor" width="300"> | <img src="docs/screenshots/admin-general.webp" alt="Admin panel General tab with the settings form" width="300"> | <img src="docs/screenshots/admin-status.webp" alt="Admin panel Status tab with the doctor report" width="300"> |
 
 `koudai pair` minting a fresh one-time code from the running server:
 
@@ -41,10 +47,15 @@ Real captures from iPhone Safari (installed as a PWA) and the pairing CLI. IPs, 
 - **Live output over SSE** (`POST /api/actions/{id}/stream`): long-running actions stream `stdout`/`stderr` into the PWA as they happen.
 - **Groups:** set `group = "..."` on an action to organise the Deck into sections.
 
-### Deck editor (`koudai admin`)
-- Run `koudai admin` **on the PC**: it prints a one-time `http://127.0.0.1:<port>/login?token=…` URL. In the browser you can add, edit, reorder and test buttons, starting from ready-made templates (volume, brightness, lock, suspend…).
-- Saving rewrites the `[[actions]]` of `config.toml` (a `.bak` copy is kept) and the running server applies it within ~2 s, **no restart**. `bind`, `port` and `shared_dir` still need one.
-- Your phone can only run the buttons that exist; it can never create or edit them. The panel is a separate local process, not reachable through the phone's session or `tailscale serve` (see [ADR 0003](docs/adr/0003-local-admin-panel.md)).
+### Admin panel (`koudai admin`)
+- Run `koudai admin` **on the PC**: it prints a one-time `http://127.0.0.1:<port>/login?token=…` URL. The panel has four tabs, so you never need to edit `config.toml` or use the terminal:
+  - **Deck**: add, edit, reorder and test buttons, starting from ready-made templates (volume, brightness, lock, suspend…).
+  - **General**: edit `bind`, `port`, `shared_dir` and `max_upload_mb` with plain-language help, risk warnings and a confirmation for changes that expose more of your PC.
+  - **Status**: what `koudai doctor` reports (version, URLs, clipboard backend, whether each action's program exists) and whether the phone server is running.
+  - **Pair**: generates a single-use pairing code and QR for a new phone, the same as `koudai pair`.
+- Deck changes rewrite the `[[actions]]` of `config.toml` (a `.bak` copy is kept) and the running server applies them within ~2 s, **no restart**. General settings are read once at startup, so after saving the panel shows "Restart needed" with the command to copy (for example `systemctl --user restart koudai`); **the panel never restarts anything itself**.
+- Your phone can only run the buttons that exist; it can never create or edit them. The panel is a separate local process, not reachable through the phone's session or `tailscale serve` (see [ADR 0003](docs/adr/0003-local-admin-panel.md) and [ADR 0004](docs/adr/0004-admin-general-settings.md)).
+- Detecting a running server (for the Status tab and the restart notice) relies on `/proc`, so it is Linux-only.
 
 ### Files
 - Upload from the phone with a **progress bar**; uploads are streamed to disk (temp file + atomic rename, unique names on collision).
@@ -201,7 +212,7 @@ USAGE:
   koudai [OPTIONS]
   koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
   koudai doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
-  koudai admin [OPTIONS]    Local web panel (127.0.0.1 only) to edit the Deck's buttons
+  koudai admin [OPTIONS]    Local web panel (127.0.0.1 only): Deck, General, Status, Pair
 
 OPTIONS:
   --config <PATH>   Path to config.toml (default: ~/.config/koudai/config.toml)
