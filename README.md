@@ -32,7 +32,7 @@ Real captures from iPhone Safari (installed as a PWA) and the pairing CLI. IPs, 
 ### Pairing & security
 - **One-time QR pairing.** On startup the server prints a pairing URL, an `XXXX-XXXX` code and a terminal QR. Scanning it sets an `HttpOnly; SameSite=Strict` session cookie (`Secure` when served over HTTPS).
 - **`koudai pair`** asks the running server for a fresh code (valid **120 s**) to pair another device, without restarting. The PWA's **+ Device** button does the same.
-- **Brute-force lockout:** 5 failed pairing attempts lock pairing for 60 s.
+- **Brute-force lockout:** 5 failed pairing attempts lock pairing for 60 s for that source IP only, so a stranger on the network cannot lock out your phone. Up to 1,024 addresses are tracked at once; past that, new addresses are refused rather than any lockout being dropped.
 - **Persistent or ephemeral sessions:** the 256-bit session token lives in `~/.local/state/koudai/session.token` (`0600`). Use `--ephemeral` to keep it in RAM only, or `--rotate-token` to log out every paired device.
 
 ### Deck (allowlisted actions)
@@ -78,7 +78,7 @@ flowchart LR
 
     subgraph Host["Linux / macOS host — single koudai binary"]
         Static["Static assets<br/>embedded via include_str!"]
-        Pair["/pair, /api/pair<br/>one-time code + 5-try lockout"]
+        Pair["/pair, /api/pair<br/>one-time code + per-IP 5-try lockout"]
         CSRF{{"Same-origin check<br/>Origin / Sec-Fetch-Site<br/>(non-GET requests)"}}
         Gate{{"Auth gate<br/>constant-time token check<br/>cookie or Bearer"}}
         Actions["Actions<br/>Command::new(program).args(args)<br/>timeout + output cap + SSE"]

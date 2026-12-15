@@ -1,5 +1,7 @@
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use std::collections::HashMap;
 use std::fs;
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -8,11 +10,15 @@ use subtle::ConstantTimeEq;
 const COOKIE_NAME: &str = "pd_session";
 const MAX_PAIR_FAILURES: u32 = 5;
 const LOCKOUT_SECS: u64 = 60;
+/// Bound on peers tracked at once, so a spray of source addresses cannot grow memory.
+const MAX_TRACKED_PEERS: usize = 1024;
 
 pub struct AuthState {
     session_token: String,
     pair_code: Mutex<Option<PairTicket>>,
-    failures: Mutex<FailureTracker>,
+    /// Failed pairing attempts per peer IP: a stranger on the network locks out only itself,
+    /// not the owner (one global counter let anyone block pairing with 5 bad guesses a minute).
+    failures: Mutex<HashMap<IpAddr, FailureTracker>>,
 }
 
 struct PairTicket {
@@ -22,7 +28,18 @@ struct PairTicket {
 
 struct FailureTracker {
     count: u32,
+    last_failure: Instant,
     locked_until: Option<Instant>,
+}
+
+impl FailureTracker {
+    /// A lockout that ran out, or failures that stopped a whole lockout period ago.
+    fn is_stale(&self, now: Instant) -> bool {
+        match self.locked_until {
+            Some(until) => now >= until,
+            None => now.duration_since(self.last_failure) >= Duration::from_secs(LOCKOUT_SECS),
+        }
+    }
 }
 
 impl AuthState {
@@ -52,10 +69,7 @@ impl AuthState {
                 code: pair_code,
                 expires_at: None,
             })),
-            failures: Mutex::new(FailureTracker {
-                count: 0,
-                locked_until: None,
-            }),
+            failures: Mutex::new(HashMap::new()),
         })
     }
 
@@ -67,10 +81,7 @@ impl AuthState {
                 code: pair_code.to_string(),
                 expires_at: None,
             })),
-            failures: Mutex::new(FailureTracker {
-                count: 0,
-                locked_until: None,
-            }),
+            failures: Mutex::new(HashMap::new()),
         }
     }
 
@@ -125,24 +136,34 @@ impl AuthState {
         false
     }
 
-    /// Attempt to redeem the one-time pairing code with brute-force rate limiting.
-    pub fn redeem_pair_code(&self, candidate: &str) -> Result<String, StatusCode> {
+    /// Attempt to redeem the one-time pairing code, rate limited per peer IP.
+    pub fn redeem_pair_code(&self, candidate: &str, peer: IpAddr) -> Result<String, StatusCode> {
         let normalized = candidate.trim().to_ascii_uppercase();
         if normalized.is_empty() {
             return Err(StatusCode::BAD_REQUEST);
         }
 
         {
-            let mut fail = self
+            let now = Instant::now();
+            let mut failures = self
                 .failures
                 .lock()
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            if let Some(until) = fail.locked_until {
-                if Instant::now() < until {
+            if let Some(f) = failures.get(&peer) {
+                if !f.is_stale(now) && f.locked_until.is_some() {
                     return Err(StatusCode::TOO_MANY_REQUESTS);
                 }
-                fail.locked_until = None;
-                fail.count = 0;
+                if f.is_stale(now) {
+                    failures.remove(&peer);
+                }
+            }
+            if !failures.contains_key(&peer) && failures.len() >= MAX_TRACKED_PEERS {
+                failures.retain(|_, f| !f.is_stale(now));
+                // Still full: refuse new peers before checking the code. Evicting a live entry
+                // instead would hand a source-address spray unlimited guesses.
+                if failures.len() >= MAX_TRACKED_PEERS {
+                    return Err(StatusCode::TOO_MANY_REQUESTS);
+                }
             }
         }
 
@@ -167,18 +188,24 @@ impl AuthState {
         if matched {
             *ticket_guard = None;
             drop(ticket_guard);
-            if let Ok(mut fail) = self.failures.lock() {
-                fail.count = 0;
-                fail.locked_until = None;
+            if let Ok(mut failures) = self.failures.lock() {
+                failures.remove(&peer);
             }
             return Ok(self.session_token.clone());
         }
 
         drop(ticket_guard);
-        if let Ok(mut fail) = self.failures.lock() {
-            fail.count = fail.count.saturating_add(1);
-            if fail.count >= MAX_PAIR_FAILURES {
-                fail.locked_until = Some(Instant::now() + Duration::from_secs(LOCKOUT_SECS));
+        if let Ok(mut failures) = self.failures.lock() {
+            let now = Instant::now();
+            let f = failures.entry(peer).or_insert(FailureTracker {
+                count: 0,
+                last_failure: now,
+                locked_until: None,
+            });
+            f.count = f.count.saturating_add(1);
+            f.last_failure = now;
+            if f.count >= MAX_PAIR_FAILURES {
+                f.locked_until = Some(now + Duration::from_secs(LOCKOUT_SECS));
             }
         }
         Err(StatusCode::UNAUTHORIZED)
@@ -276,7 +303,7 @@ fn random_hex(num_bytes: usize) -> Result<String, String> {
 }
 
 fn random_pair_code() -> Result<String, String> {
-    // Unambiguous uppercase alphabet (no O/0/I/1) formatted as XXXX-XXXX (~38 bits + 5-try lockout)
+    // Unambiguous uppercase alphabet (no O/0/I/1) formatted as XXXX-XXXX (32^8 = 2^40 codes + per-peer 5-try lockout)
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut raw = [0u8; 8];
     getrandom::getrandom(&mut raw).map_err(|e| format!("CSPRNG failed: {e}"))?;
@@ -294,17 +321,22 @@ fn random_pair_code() -> Result<String, String> {
 mod tests {
     use super::*;
 
+    const PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10));
+
     #[test]
     fn pairing_is_single_use_and_rate_limited() {
         let auth = AuthState::for_test("tok123", "ABCD-2345");
         assert_eq!(
-            auth.redeem_pair_code("wrong"),
+            auth.redeem_pair_code("wrong", PEER),
             Err(StatusCode::UNAUTHORIZED)
         );
-        assert_eq!(auth.redeem_pair_code("abcd-2345").as_deref(), Ok("tok123"));
+        assert_eq!(
+            auth.redeem_pair_code("abcd-2345", PEER).as_deref(),
+            Ok("tok123")
+        );
         // Second attempt with same code fails (single-use)
         assert_eq!(
-            auth.redeem_pair_code("ABCD-2345"),
+            auth.redeem_pair_code("ABCD-2345", PEER),
             Err(StatusCode::UNAUTHORIZED)
         );
     }
@@ -314,14 +346,87 @@ mod tests {
         let auth = AuthState::for_test("tok123", "ABCD-2345");
         for _ in 0..5 {
             assert_eq!(
-                auth.redeem_pair_code("BAD1-BAD2"),
+                auth.redeem_pair_code("BAD1-BAD2", PEER),
                 Err(StatusCode::UNAUTHORIZED)
             );
         }
         assert_eq!(
-            auth.redeem_pair_code("ABCD-2345"),
+            auth.redeem_pair_code("ABCD-2345", PEER),
             Err(StatusCode::TOO_MANY_REQUESTS)
         );
+    }
+
+    #[test]
+    fn lockout_is_per_peer_so_a_stranger_cannot_block_the_owner() {
+        let auth = AuthState::for_test("tok123", "ABCD-2345");
+        let stranger = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 66));
+        for _ in 0..5 {
+            assert_eq!(
+                auth.redeem_pair_code("BAD1-BAD2", stranger),
+                Err(StatusCode::UNAUTHORIZED)
+            );
+        }
+        assert_eq!(
+            auth.redeem_pair_code("ABCD-2345", stranger),
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
+        assert_eq!(
+            auth.redeem_pair_code("ABCD-2345", PEER).as_deref(),
+            Ok("tok123")
+        );
+    }
+
+    #[test]
+    fn full_peer_table_refuses_new_peers_but_keeps_tracked_ones() {
+        let auth = AuthState::for_test("tok123", "ABCD-2345");
+        for i in 0..MAX_TRACKED_PEERS as u32 {
+            let ip = IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + i));
+            assert_eq!(
+                auth.redeem_pair_code("BAD1-BAD2", ip),
+                Err(StatusCode::UNAUTHORIZED)
+            );
+        }
+        // A new address gets no guess at all, not even with the right code.
+        assert_eq!(
+            auth.redeem_pair_code("ABCD-2345", PEER),
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
+        // An already tracked, not locked peer can still pair.
+        let tracked = IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000));
+        assert_eq!(
+            auth.redeem_pair_code("ABCD-2345", tracked).as_deref(),
+            Ok("tok123")
+        );
+    }
+
+    #[test]
+    fn stale_failures_are_forgotten() {
+        let now = Instant::now();
+        let old = now - Duration::from_secs(LOCKOUT_SECS);
+        let quiet = FailureTracker {
+            count: 4,
+            last_failure: old,
+            locked_until: None,
+        };
+        assert!(quiet.is_stale(now));
+        let recent = FailureTracker {
+            count: 4,
+            last_failure: now,
+            locked_until: None,
+        };
+        assert!(!recent.is_stale(now));
+        let expired = FailureTracker {
+            count: 5,
+            last_failure: old,
+            locked_until: Some(now),
+        };
+        assert!(expired.is_stale(now));
+        let locked = FailureTracker {
+            count: 5,
+            last_failure: now,
+            locked_until: Some(now + Duration::from_secs(1)),
+        };
+        assert!(!locked.is_stale(now));
     }
 
     #[test]
@@ -376,7 +481,7 @@ mod tests {
         assert_eq!(c2.as_bytes()[4], b'-');
         assert_ne!(c1, c2);
         assert_eq!(
-            a4.redeem_pair_code(&c2).as_deref(),
+            a4.redeem_pair_code(&c2, PEER).as_deref(),
             Ok(a4.session_token.as_str())
         );
 
@@ -389,7 +494,7 @@ mod tests {
             });
         }
         assert_eq!(
-            a4.redeem_pair_code("EXPD-1234"),
+            a4.redeem_pair_code("EXPD-1234", PEER),
             Err(StatusCode::UNAUTHORIZED)
         );
         assert!(a4.current_pair_code().is_none());
@@ -412,10 +517,13 @@ mod tests {
         let auth = AuthState::for_test("tok123", "ABCD-2345");
         for _ in 0..4 {
             assert_eq!(
-                auth.redeem_pair_code("BAD1-BAD2"),
+                auth.redeem_pair_code("BAD1-BAD2", PEER),
                 Err(StatusCode::UNAUTHORIZED)
             );
         }
-        assert_eq!(auth.redeem_pair_code("ABCD-2345").as_deref(), Ok("tok123"));
+        assert_eq!(
+            auth.redeem_pair_code("ABCD-2345", PEER).as_deref(),
+            Ok("tok123")
+        );
     }
 }

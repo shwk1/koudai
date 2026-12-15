@@ -62,7 +62,11 @@ async fn harness(max_upload_mb: usize) -> Harness {
     let addr = listener.local_addr().unwrap();
     let app = build_router(state);
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await;
     });
 
     let (status, headers, _) = send(addr, "GET", &format!("/pair?code={code}"), &[], &[]).await;

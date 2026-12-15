@@ -106,7 +106,11 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
     let addr = listener.local_addr().unwrap();
     let app = build_router(state);
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await;
     });
 
     // 0. Service Worker is served publicly with application/javascript
@@ -374,7 +378,11 @@ async fn oversized_upload_is_413_and_leaves_no_temp_file() {
     let addr = listener.local_addr().unwrap();
     let app = build_router(state);
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await;
     });
 
     let pair_path = format!("/pair?code={pair_code}");
