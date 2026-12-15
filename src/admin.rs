@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use subtle::ConstantTimeEq;
 
+mod pair;
 mod settings;
 mod status;
 
@@ -66,6 +67,7 @@ pub fn router_with_state_dir(
     let api = Router::new()
         .route("/api/admin/actions", get(get_actions).put(put_actions))
         .route("/api/admin/test", post(post_test))
+        .route("/api/admin/pair", post(pair::post_pair))
         .route(
             "/api/admin/settings",
             get(settings::get_settings).put(settings::put_settings),

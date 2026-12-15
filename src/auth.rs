@@ -13,7 +13,7 @@ const LOCKOUT_SECS: u64 = 60;
 /// Bound on peers tracked at once, so a spray of source addresses cannot grow memory.
 const MAX_TRACKED_PEERS: usize = 1024;
 /// Lifetime of a code minted from a paired session (`koudai pair`, `+ Device`).
-const PAIR_CODE_TTL: Duration = Duration::from_secs(120);
+pub const PAIR_CODE_TTL: Duration = Duration::from_secs(120);
 /// Lifetime of the startup code: longer, to scan the QR, but never immortal, because it is
 /// printed to the journal and an already-paired user never redeems it.
 const INITIAL_PAIR_CODE_TTL: Duration = Duration::from_secs(300);

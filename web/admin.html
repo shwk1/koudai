@@ -140,6 +140,8 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
     }
 
+    .pair-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 40px; font-weight: 700; letter-spacing: .08em; margin: 16px 0 4px; user-select: all; }
+    .pair-qr { display: block; margin: 12px 0; padding: 10px; background: #fff; border-radius: var(--radius-sm); }
     .preview-wrap { width: 170px; }
     .deck-btn {
       width: 100%; min-height: 76px; text-align: left;
@@ -367,7 +369,21 @@
     </div>
 
     <div role="tabpanel" class="tab-panel hidden" id="panel-pair" aria-labelledby="tab-pair" tabindex="0">
-      <div class="card soon"><h2>Pair a phone</h2><div class="muted">Coming soon.</div></div>
+      <div class="card">
+        <h2>Pair a phone</h2>
+        <div class="muted">Generate a single-use code (valid 2 minutes), then scan the QR or open the URL on the phone. Only the newest code works.</div>
+        <div class="row"><button type="button" class="primary" id="pair-gen">Generate code</button></div>
+        <div id="pair-msg" class="msg hidden" role="status"></div>
+        <div id="pair-out" class="hidden">
+          <div class="pair-code" id="pair-code" aria-label="Pairing code"></div>
+          <div class="muted" id="pair-count" aria-live="off"></div>
+          <img id="pair-qr" class="pair-qr" alt="QR code with the pairing link" width="200" height="200">
+          <div class="help">Link (LAN)</div>
+          <pre id="pair-url"></pre>
+          <div class="help hidden" id="pair-ts-label">Link (Tailscale)</div>
+          <pre id="pair-ts" class="hidden"></pre>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -733,6 +749,66 @@
     window.addEventListener('beforeunload', (ev) => {
       if (isDirty()) { ev.preventDefault(); ev.returnValue = ''; }
     });
+
+
+    // ---- Pair tab ----
+    // The code only lives in this DOM until it expires; it is never put in a URL or storage.
+    const pair = {
+      gen: $('pair-gen'), msg: $('pair-msg'), out: $('pair-out'), code: $('pair-code'),
+      count: $('pair-count'), qr: $('pair-qr'), url: $('pair-url'),
+      tsLabel: $('pair-ts-label'), ts: $('pair-ts'), timer: 0, busy: false,
+    };
+    function pairClear() {
+      clearInterval(pair.timer); pair.timer = 0;
+      pair.out.classList.add('hidden');
+      pair.code.textContent = ''; pair.url.textContent = ''; pair.ts.textContent = '';
+      pair.qr.removeAttribute('src');
+    }
+    function pairCountdown(secs) {
+      const end = Date.now() + secs * 1000;
+      clearInterval(pair.timer);
+      const tick = () => {
+        const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+        if (left === 0) {
+          pairClear();
+          showMsg(pair.msg, 'warn', 'The code expired. Generate a new one.');
+          return;
+        }
+        pair.count.textContent = 'Expires in ' + left + ' s';
+      };
+      tick();
+      pair.timer = setInterval(tick, 1000);
+    }
+    pair.gen.addEventListener('click', async () => {
+      if (pair.busy || sessionExpired) return;
+      pair.busy = true; pair.gen.disabled = true;
+      pairClear(); hideMsg(pair.msg);
+      const r = await api('POST', '/api/admin/pair');
+      pair.busy = false; pair.gen.disabled = false;
+      const d = r.data;
+      if (r.status === 200 && d && typeof d.code === 'string') {
+        pair.code.textContent = d.code;
+        pair.url.textContent = String(d.url || '');
+        const hasTs = typeof d.tailscale_url === 'string' && d.tailscale_url !== '';
+        pair.ts.textContent = hasTs ? d.tailscale_url : '';
+        pair.ts.classList.toggle('hidden', !hasTs);
+        pair.tsLabel.classList.toggle('hidden', !hasTs);
+        // An <img> never runs scripts, so a hostile SVG string cannot execute here.
+        if (typeof d.qr_svg === 'string' && d.qr_svg) {
+          pair.qr.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(d.qr_svg);
+          pair.qr.classList.remove('hidden');
+        } else {
+          pair.qr.classList.add('hidden');
+        }
+        pair.out.classList.remove('hidden');
+        pairCountdown(Number(d.expires_in_secs) || 120);
+      } else if (r.status !== 401) {
+        showMsg(pair.msg, 'err', r.netError ? 'Could not reach the admin server.'
+          : ((d && typeof d.error === 'string' && d.error) || 'Could not generate a code (error ' + r.status + ').'));
+      }
+    });
+    // Do not leave a live code on screen when the tab is revisited.
+    tabHooks.pair = () => { if (!pair.timer) hideMsg(pair.msg); };
 
     // ---- Load ----
     async function load() {
