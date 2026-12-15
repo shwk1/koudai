@@ -17,6 +17,14 @@ pub struct FileEntry {
     pub modified: u64,
 }
 
+fn mtime_secs(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 pub fn ensure_shared_dir(dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("failed to create shared_dir {}: {e}", dir.display()))?;
@@ -84,12 +92,7 @@ pub async fn list_files(root: &Path) -> Result<Vec<FileEntry>, StatusCode> {
         if name.starts_with('.') {
             continue;
         }
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let modified = mtime_secs(&meta);
         entries.push(FileEntry {
             name,
             size: meta.len(),
@@ -194,12 +197,7 @@ pub async fn upload_multipart(
         let meta = fs::metadata(&final_path)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let modified = mtime_secs(&meta);
         let final_name = final_path
             .file_name()
             .and_then(|s| s.to_str())

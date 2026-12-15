@@ -142,7 +142,7 @@ impl AuthState {
     }
 
     /// Attempt to redeem the one-time pairing code, rate limited per peer IP.
-    pub fn redeem_pair_code(&self, candidate: &str, peer: IpAddr) -> Result<String, StatusCode> {
+    pub fn redeem_pair_code(&self, candidate: &str, peer: IpAddr) -> Result<(), StatusCode> {
         let normalized = candidate.trim().to_ascii_uppercase();
         if normalized.is_empty() {
             return Err(StatusCode::BAD_REQUEST);
@@ -196,7 +196,7 @@ impl AuthState {
             if let Ok(mut failures) = self.failures.lock() {
                 failures.remove(&peer);
             }
-            return Ok(self.session_token.clone());
+            return Ok(());
         }
 
         drop(ticket_guard);
@@ -335,10 +335,7 @@ mod tests {
             auth.redeem_pair_code("wrong", PEER),
             Err(StatusCode::UNAUTHORIZED)
         );
-        assert_eq!(
-            auth.redeem_pair_code("abcd-2345", PEER).as_deref(),
-            Ok("tok123")
-        );
+        assert_eq!(auth.redeem_pair_code("abcd-2345", PEER), Ok(()));
         // Second attempt with same code fails (single-use)
         assert_eq!(
             auth.redeem_pair_code("ABCD-2345", PEER),
@@ -375,10 +372,7 @@ mod tests {
             auth.redeem_pair_code("ABCD-2345", stranger),
             Err(StatusCode::TOO_MANY_REQUESTS)
         );
-        assert_eq!(
-            auth.redeem_pair_code("ABCD-2345", PEER).as_deref(),
-            Ok("tok123")
-        );
+        assert_eq!(auth.redeem_pair_code("ABCD-2345", PEER), Ok(()));
     }
 
     #[test]
@@ -398,10 +392,7 @@ mod tests {
         );
         // An already tracked, not locked peer can still pair.
         let tracked = IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000));
-        assert_eq!(
-            auth.redeem_pair_code("ABCD-2345", tracked).as_deref(),
-            Ok("tok123")
-        );
+        assert_eq!(auth.redeem_pair_code("ABCD-2345", tracked), Ok(()));
     }
 
     #[test]
@@ -489,10 +480,7 @@ mod tests {
         assert_eq!(c2.len(), 9);
         assert_eq!(c2.as_bytes()[4], b'-');
         assert_ne!(c1, c2);
-        assert_eq!(
-            a4.redeem_pair_code(&c2, PEER).as_deref(),
-            Ok(a4.session_token.as_str())
-        );
+        assert_eq!(a4.redeem_pair_code(&c2, PEER), Ok(()));
 
         // Expired code is rejected and current_pair_code mints a fresh one
         {
@@ -530,9 +518,6 @@ mod tests {
                 Err(StatusCode::UNAUTHORIZED)
             );
         }
-        assert_eq!(
-            auth.redeem_pair_code("ABCD-2345", PEER).as_deref(),
-            Ok("tok123")
-        );
+        assert_eq!(auth.redeem_pair_code("ABCD-2345", PEER), Ok(()));
     }
 }

@@ -1,5 +1,4 @@
 use std::env;
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -94,7 +93,7 @@ impl ClipboardBridge {
             {
                 let mut text = String::from_utf8_lossy(&bytes).into_owned();
                 if text.len() > MAX_CLIPBOARD_BYTES {
-                    truncate_utf8(&mut text, MAX_CLIPBOARD_BYTES);
+                    crate::actions::truncate_utf8(&mut text, MAX_CLIPBOARD_BYTES);
                 }
                 if let Ok(mut guard) = self.cache.lock() {
                     *guard = text.clone();
@@ -110,7 +109,7 @@ impl ClipboardBridge {
 
     pub async fn set(&self, mut text: String) -> Result<&'static str, String> {
         if text.len() > MAX_CLIPBOARD_BYTES {
-            truncate_utf8(&mut text, MAX_CLIPBOARD_BYTES);
+            crate::actions::truncate_utf8(&mut text, MAX_CLIPBOARD_BYTES);
         }
         if let Ok(mut guard) = self.cache.lock() {
             *guard = text.clone();
@@ -145,7 +144,7 @@ fn detect_backend() -> Backend {
         cfg!(target_os = "macos"),
         env::var_os("WAYLAND_DISPLAY").is_some(),
         env::var_os("DISPLAY").is_some(),
-        command_exists,
+        crate::actions::program_exists,
     )
 }
 
@@ -177,37 +176,6 @@ where
         return Backend::Xsel;
     }
     Backend::Memory
-}
-
-fn command_exists(name: &str) -> bool {
-    let Some(path_var) = env::var_os("PATH") else {
-        return false;
-    };
-    env::split_paths(&path_var).any(|dir| is_executable(&dir.join(name)))
-}
-
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .map(|m| m.is_file() && (m.permissions().mode() & 0o111 != 0))
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
-}
-
-fn truncate_utf8(s: &mut String, max_bytes: usize) {
-    if s.len() <= max_bytes {
-        return;
-    }
-    let mut idx = max_bytes;
-    while idx > 0 && !s.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    s.truncate(idx);
 }
 
 #[cfg(test)]
