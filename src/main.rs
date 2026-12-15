@@ -74,7 +74,7 @@ USAGE:
 
 OPTIONS:
   --config <PATH>   Path to config.toml (default: ~/.config/pocket-deck/config.toml)
-  --bind <IP>       Override bind IP (e.g. 127.0.0.1, 192.168.1.140, or Tailscale IP)
+  --bind <IP>       Override bind IP (e.g. 127.0.0.1, 192.168.1.10, or Tailscale IP)
   --port <PORT>     Override port (default: 9876)
   --ephemeral       Keep session token only in RAM (re-pair on every restart)
   --rotate-token    Invalidate previously paired devices and generate a new token

@@ -7,3 +7,8 @@
 .env.*
 config.toml
 data/
+
+# Secrets and logs
+*.key
+*.pem
+*.log
