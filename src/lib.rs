@@ -49,6 +49,8 @@ struct MeInfo {
 #[derive(Serialize)]
 struct PairCodeResp {
     code: String,
+    url: String,
+    qr_svg: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -187,12 +189,33 @@ async fn post_logout(headers: HeaderMap) -> Result<Response, StatusCode> {
 
 async fn post_pair_new(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
 ) -> Result<Json<PairCodeResp>, StatusCode> {
     let code = state
         .auth
         .mint_pair_code()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(PairCodeResp { code }))
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{}:{}", state.config.bind, state.config.port));
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| s.eq_ignore_ascii_case("https"))
+        .map(|_| "https")
+        .unwrap_or("http");
+    let url = format!("{scheme}://{host}/pair?code={code}");
+    let qr_svg = qrcode::QrCode::new(url.as_bytes())
+        .map(|qr| {
+            qr.render::<qrcode::render::svg::Color>()
+                .min_dimensions(160, 160)
+                .build()
+        })
+        .unwrap_or_default();
+    Ok(Json(PairCodeResp { code, url, qr_svg }))
 }
 
 async fn get_me(State(state): State<Arc<AppState>>) -> Json<MeInfo> {

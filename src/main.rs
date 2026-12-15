@@ -15,6 +15,7 @@ use tokio::net::TcpListener;
 
 struct CliArgs {
     pair_only: bool,
+    doctor: bool,
     config_path: PathBuf,
     bind: Option<String>,
     port: Option<u16>,
@@ -26,6 +27,7 @@ struct CliArgs {
 fn parse_args() -> Result<CliArgs, String> {
     let mut args = CliArgs {
         pair_only: false,
+        doctor: false,
         config_path: config::default_config_path(),
         bind: None,
         port: None,
@@ -38,6 +40,7 @@ fn parse_args() -> Result<CliArgs, String> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "pair" => args.pair_only = true,
+            "doctor" | "--doctor" => args.doctor = true,
             "-h" | "--help" => {
                 print_help();
                 process::exit(0);
@@ -70,7 +73,8 @@ pocket-deck {} — mobile ↔ Linux companion (PWA + files + clipboard + action 
 
 USAGE:
   pocket-deck [OPTIONS]
-  pocket-deck pair [OPTIONS]   Mint a fresh 120s pairing code & QR from the running server
+  pocket-deck pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
+  pocket-deck doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
 
 OPTIONS:
   --config <PATH>   Path to config.toml (default: ~/.config/pocket-deck/config.toml)
@@ -120,6 +124,43 @@ async fn main() {
     }
     if let Some(p) = cli.port {
         cfg.port = p;
+    }
+
+    if cli.doctor {
+        let shared = cfg.resolved_shared_dir();
+        let writable = ensure_shared_dir(&shared)
+            .and_then(|dir| {
+                let probe = dir.join(".pocket-deck-doctor-probe");
+                std::fs::write(&probe, b"ok")
+                    .and_then(|_| std::fs::remove_file(&probe))
+                    .map_err(|e| e.to_string())
+            })
+            .is_ok();
+        let clip = ClipboardBridge::new(true);
+        println!("pocket-deck {} doctor", env!("CARGO_PKG_VERSION"));
+        println!("config:     {}", cli.config_path.display());
+        println!(
+            "shared dir: {} ({})",
+            shared.display(),
+            if writable {
+                "ok, writable"
+            } else {
+                "NOT writable"
+            }
+        );
+        println!("bind:       {}:{}", cfg.bind, cfg.port);
+        if let Some(lan) = detect_lan_ip() {
+            println!("lan url:    http://{lan}:{}", cfg.port);
+        }
+        if let Some(ts) = detect_tailscale_ip() {
+            println!("tailscale:  http://{ts}:{}", cfg.port);
+        }
+        println!("clipboard:  {}", clip.backend_name());
+        println!("actions:    {}", cfg.actions.len());
+        if !writable {
+            process::exit(1);
+        }
+        return;
     }
 
     if cli.pair_only {

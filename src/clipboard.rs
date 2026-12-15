@@ -66,6 +66,10 @@ impl ClipboardBridge {
         }
     }
 
+    pub fn backend_name(&self) -> &'static str {
+        self.backend.label()
+    }
+
     pub async fn get(&self) -> (String, &'static str) {
         if let Some((prog, args)) = self.backend.read_cmd()
             && let Ok(Ok(out)) = tokio::time::timeout(
