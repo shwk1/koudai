@@ -42,11 +42,7 @@ impl ClipboardBridge {
             return (text, "wayland");
         }
 
-        let fallback = self
-            .cache
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let fallback = self.cache.lock().map(|g| g.clone()).unwrap_or_default();
         (fallback, "memory")
     }
 

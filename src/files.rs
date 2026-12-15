@@ -95,7 +95,11 @@ pub async fn list_files(root: &Path) -> Result<Vec<FileEntry>, StatusCode> {
             modified,
         });
     }
-    entries.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
+    entries.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     Ok(entries)
 }
 
@@ -268,7 +272,10 @@ mod tests {
 
     #[test]
     fn sanitize_rejects_traversal_and_hidden_files() {
-        assert_eq!(sanitize_filename("../etc/passwd"), Err(StatusCode::BAD_REQUEST));
+        assert_eq!(
+            sanitize_filename("../etc/passwd"),
+            Err(StatusCode::BAD_REQUEST)
+        );
         assert_eq!(sanitize_filename(".."), Err(StatusCode::BAD_REQUEST));
         assert_eq!(sanitize_filename(".env"), Err(StatusCode::BAD_REQUEST));
         assert_eq!(sanitize_filename("a/b.txt"), Err(StatusCode::BAD_REQUEST));
