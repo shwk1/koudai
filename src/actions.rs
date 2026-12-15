@@ -2,7 +2,9 @@ use crate::config::ActionConfig;
 use serde::Serialize;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::process::Command;
+use tokio::sync::mpsc;
 
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
@@ -108,6 +110,150 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
             output: format!("timed out after {}s", timeout.as_secs()),
         }),
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ActionStreamDone {
+    pub id: String,
+    pub ok: bool,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+}
+
+async fn write_sse(writer: &mut DuplexStream, event: &str, data: &str) -> bool {
+    let frame = format!("event: {event}\ndata: {data}\n\n");
+    writer.write_all(frame.as_bytes()).await.is_ok() && writer.flush().await.is_ok()
+}
+
+pub fn spawn_allowlisted_stream(actions: &[ActionConfig], id: &str) -> Option<DuplexStream> {
+    let action = actions.iter().find(|a| a.id == id)?.clone();
+    let (mut writer, reader) = tokio::io::duplex(8192);
+
+    tokio::spawn(async move {
+        let start = Instant::now();
+        let timeout = Duration::from_secs(action.timeout_secs.clamp(1, 300));
+        let deadline = tokio::time::Instant::now() + timeout;
+
+        let mut cmd = Command::new(&action.program);
+        cmd.args(&action.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let msg = format!("failed to spawn {}: {e}", action.program);
+                let _ = write_sse(
+                    &mut writer,
+                    "line",
+                    &serde_json::to_string(&msg).unwrap_or_default(),
+                )
+                .await;
+                let done = ActionStreamDone {
+                    id: action.id,
+                    ok: false,
+                    exit_code: None,
+                    timed_out: false,
+                    duration_ms: start.elapsed().as_millis() as u64,
+                };
+                let _ = write_sse(
+                    &mut writer,
+                    "done",
+                    &serde_json::to_string(&done).unwrap_or_default(),
+                )
+                .await;
+                return;
+            }
+        };
+
+        let (tx, mut rx) = mpsc::channel::<String>(64);
+        if let Some(stdout) = child.stdout.take() {
+            let tx_out = tx.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if tx_out.send(line).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        if let Some(stderr) = child.stderr.take() {
+            let tx_err = tx.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if tx_err.send(line).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+
+        let mut total_bytes = 0usize;
+        let mut truncated = false;
+        let mut timed_out = false;
+
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => {
+                    timed_out = true;
+                    let _ = child.start_kill();
+                    let msg = format!("timed out after {}s", timeout.as_secs());
+                    let _ = write_sse(&mut writer, "line", &serde_json::to_string(&msg).unwrap_or_default()).await;
+                    break;
+                }
+                maybe_line = rx.recv() => {
+                    let Some(line) = maybe_line else {
+                        break;
+                    };
+                    if truncated {
+                        continue;
+                    }
+                    total_bytes = total_bytes.saturating_add(line.len() + 1);
+                    if total_bytes > MAX_OUTPUT_BYTES {
+                        truncated = true;
+                        let _ = write_sse(&mut writer, "line", "\"...[truncated]\"").await;
+                        continue;
+                    }
+                    if !write_sse(&mut writer, "line", &serde_json::to_string(&line).unwrap_or_default()).await {
+                        let _ = child.start_kill();
+                        return;
+                    }
+                }
+            }
+        }
+
+        let status = if timed_out {
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            None
+        } else {
+            tokio::time::timeout_at(deadline, child.wait())
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+        };
+
+        let done = ActionStreamDone {
+            id: action.id,
+            ok: !timed_out && status.map(|s| s.success()).unwrap_or(false),
+            exit_code: status.and_then(|s| s.code()),
+            timed_out,
+            duration_ms: start.elapsed().as_millis() as u64,
+        };
+        let _ = write_sse(
+            &mut writer,
+            "done",
+            &serde_json::to_string(&done).unwrap_or_default(),
+        )
+        .await;
+    });
+
+    Some(reader)
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ pub mod system;
 use crate::auth::{AuthState, verify_same_origin};
 use crate::clipboard::ClipboardBridge;
 use crate::config::Config;
+use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -66,6 +67,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/pair/new", post(post_pair_new))
         .route("/api/actions", get(get_actions))
         .route("/api/actions/{id}", post(post_run_action))
+        .route("/api/actions/{id}/stream", post(post_run_action_stream))
         .route(
             "/api/files",
             get(get_files)
@@ -215,6 +217,21 @@ async fn post_run_action(
         .await
         .ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(res))
+}
+
+async fn post_run_action_stream(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Response, StatusCode> {
+    let reader = actions::spawn_allowlisted_stream(&state.config.actions, &id)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let stream = tokio_util::io::ReaderStream::new(reader);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(stream))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn get_files(

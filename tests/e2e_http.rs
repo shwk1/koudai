@@ -303,6 +303,47 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
     .await;
     assert_eq!(r.status, 404);
 
+    // 10. SSE streaming action returns incremental line + done events
+    let r = send_raw(
+        addr,
+        &http_req(
+            "POST",
+            "/api/actions/echo-ok/stream",
+            addr,
+            &[("Cookie", cookie_pair)],
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 200);
+    let ct = r
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    assert!(
+        ct.contains("text/event-stream"),
+        "unexpected content-type: {ct}"
+    );
+    let sse_body = String::from_utf8_lossy(&r.body);
+    assert!(
+        sse_body.contains("event: line"),
+        "missing line event: {sse_body}"
+    );
+    assert!(
+        sse_body.contains("hello-deck"),
+        "missing output: {sse_body}"
+    );
+    assert!(
+        sse_body.contains("event: done"),
+        "missing done event: {sse_body}"
+    );
+    assert!(
+        sse_body.contains("\"ok\":true"),
+        "missing ok:true: {sse_body}"
+    );
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

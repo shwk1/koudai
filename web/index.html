@@ -302,11 +302,56 @@
       $('deck-output-wrap').classList.remove('hidden');
       $('deck-output-title').textContent = a.label;
       $('deck-output-meta').textContent = 'Running...';
-      $('deck-output').textContent = '';
-      const res = await api('/api/actions/' + encodeURIComponent(a.id), { method: 'POST' });
-      const data = await res.json();
-      $('deck-output-meta').textContent = `${data.ok ? 'OK' : 'FAIL'} · ${data.duration_ms}ms`;
-      $('deck-output').textContent = data.output || '(no output)';
+      const outEl = $('deck-output');
+      outEl.textContent = '';
+
+      const res = await api('/api/actions/' + encodeURIComponent(a.id) + '/stream', { method: 'POST' });
+      if (!res.ok || !res.body) {
+        const fb = await api('/api/actions/' + encodeURIComponent(a.id), { method: 'POST' });
+        const data = await fb.json();
+        $('deck-output-meta').textContent = `${data.ok ? 'OK' : 'FAIL'} · ${data.duration_ms}ms`;
+        outEl.textContent = data.output || '(no output)';
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let hasLines = false;
+      let doneInfo = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let sep;
+        while ((sep = buf.indexOf('\n\n')) !== -1) {
+          const frame = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          let ev = 'message';
+          let dataStr = '';
+          for (const row of frame.split('\n')) {
+            if (row.startsWith('event:')) ev = row.slice(6).trim();
+            else if (row.startsWith('data:')) dataStr += row.slice(5).trim();
+          }
+          if (!dataStr) continue;
+          if (ev === 'line') {
+            const line = JSON.parse(dataStr);
+            outEl.textContent += (hasLines ? '\n' : '') + line;
+            outEl.scrollTop = outEl.scrollHeight;
+            hasLines = true;
+          } else if (ev === 'done') {
+            doneInfo = JSON.parse(dataStr);
+          }
+        }
+      }
+      if (!hasLines) outEl.textContent = '(no output)';
+      if (doneInfo) {
+        const status = doneInfo.timed_out ? 'TIMEOUT' : (doneInfo.ok ? 'OK' : 'FAIL');
+        $('deck-output-meta').textContent = `${status} · ${doneInfo.duration_ms}ms`;
+      } else {
+        $('deck-output-meta').textContent = 'Done';
+      }
     }
 
     function fmtSize(n) {
