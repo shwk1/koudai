@@ -108,6 +108,21 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
         let _ = axum::serve(listener, app).await;
     });
 
+    // 0. Service Worker is served publicly with application/javascript
+    let r = send_raw(addr, &http_req("GET", "/sw.js", addr, &[], &[])).await;
+    assert_eq!(r.status, 200);
+    let ct = r
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    assert!(
+        ct.contains("application/javascript"),
+        "unexpected content-type: {ct}"
+    );
+    assert!(String::from_utf8_lossy(&r.body).contains("pocket-deck-shell-v1"));
+
     // 1. Unauthenticated API access is rejected
     let r = send_raw(addr, &http_req("GET", "/api/me", addr, &[], &[])).await;
     assert_eq!(r.status, 401);

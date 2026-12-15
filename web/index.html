@@ -26,7 +26,14 @@
       display: flex; align-items: center; justify-content: space-between;
       padding: 12px 0; border-bottom: 1px solid var(--border); margin-bottom: 14px;
     }
-    header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
+    header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; display: inline-flex; align-items: center; gap: 8px; }
+    .net-badge {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted);
+    }
+    .net-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+    .net-badge.offline .net-dot { background: var(--err); }
+    .net-badge.offline { color: #ff8e88; border-color: #6e2626; }
     .hdr-actions { display: flex; gap: 8px; }
     button, .btn {
       appearance: none; border: 1px solid var(--border); background: var(--card); color: var(--text);
@@ -101,7 +108,7 @@
 
   <div id="app-view" class="hidden">
     <header>
-      <h1>Pocket Deck</h1>
+      <h1>Pocket Deck <span id="net-badge" class="net-badge"><span class="net-dot"></span><span id="net-label">Online</span></span></h1>
       <div class="hdr-actions">
         <button class="small" id="btn-pair-new" title="Mint pairing code">+ Device</button>
         <button class="small danger" id="btn-logout">Lock</button>
@@ -413,6 +420,26 @@
         if (err && err.message === 'Unauthorized') return;
         showError((err && err.message) ? err.message : 'Unable to connect to Pocket Deck.');
       }
+    }
+
+    function updateNetBadge() {
+      const online = navigator.onLine !== false;
+      const badge = $('net-badge');
+      const label = $('net-label');
+      if (badge && label) {
+        badge.classList.toggle('offline', !online);
+        label.textContent = online ? 'Online' : 'Offline';
+      }
+      if (online && !$('error-view').classList.contains('hidden')) {
+        boot();
+      }
+    }
+    window.addEventListener('online', updateNetBadge);
+    window.addEventListener('offline', updateNetBadge);
+    updateNetBadge();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
 
     boot();

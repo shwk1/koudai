@@ -20,6 +20,7 @@ use std::sync::Arc;
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const MANIFEST_JSON: &str = include_str!("../web/manifest.webmanifest");
 const ICON_SVG: &str = include_str!("../web/icon.svg");
+const SW_JS: &str = include_str!("../web/sw.js");
 
 pub struct AppState {
     pub config: Config,
@@ -83,6 +84,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/", get(serve_index))
         .route("/manifest.webmanifest", get(serve_manifest))
         .route("/icon.svg", get(serve_icon))
+        .route("/sw.js", get(serve_sw))
         .route("/pair", get(get_pair_redirect))
         .route("/api/pair", post(post_pair_json))
         .route("/api/logout", post(post_logout))
@@ -129,6 +131,19 @@ async fn serve_manifest() -> impl IntoResponse {
 
 async fn serve_icon() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/svg+xml")], ICON_SVG)
+}
+
+async fn serve_sw() -> impl IntoResponse {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        SW_JS,
+    )
 }
 
 async fn get_pair_redirect(
