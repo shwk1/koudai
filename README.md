@@ -61,6 +61,8 @@ Real captures from iPhone Safari (installed as a PWA) and the pairing CLI. IPs, 
   | macOS | `pbcopy` / `pbpaste` |
   | Headless / none found | in-memory clipboard |
 
+If `WAYLAND_DISPLAY` / `DISPLAY` are not in koudai's environment (typical for a systemd user service that starts before the compositor exports them), it probes `$XDG_RUNTIME_DIR/wayland-*` and `/tmp/.X11-unix/X*` and passes the display it finds to the helper, so no restart is needed. `PrivateTmp=true` hides the X11 socket from that probe.
+
 ### Telemetry
 - `GET /api/status` returns 1-minute load average and RAM usage (from `/proc`), plus GPU name, utilization and VRAM when `nvidia-smi` is available. The PWA shows it in a small header bar. No agent, no daemon, nothing extra to install.
 
