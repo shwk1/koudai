@@ -12,6 +12,11 @@ const MAX_PAIR_FAILURES: u32 = 5;
 const LOCKOUT_SECS: u64 = 60;
 /// Bound on peers tracked at once, so a spray of source addresses cannot grow memory.
 const MAX_TRACKED_PEERS: usize = 1024;
+/// Lifetime of a code minted from a paired session (`koudai pair`, `+ Device`).
+const PAIR_CODE_TTL: Duration = Duration::from_secs(120);
+/// Lifetime of the startup code: longer, to scan the QR, but never immortal, because it is
+/// printed to the journal and an already-paired user never redeems it.
+const INITIAL_PAIR_CODE_TTL: Duration = Duration::from_secs(300);
 
 pub struct AuthState {
     session_token: String,
@@ -67,7 +72,7 @@ impl AuthState {
             session_token,
             pair_code: Mutex::new(Some(PairTicket {
                 code: pair_code,
-                expires_at: None,
+                expires_at: Some(Instant::now() + INITIAL_PAIR_CODE_TTL),
             })),
             failures: Mutex::new(HashMap::new()),
         })
@@ -107,7 +112,7 @@ impl AuthState {
             .map_err(|_| "auth mutex poisoned".to_string())?;
         *guard = Some(PairTicket {
             code: code.clone(),
-            expires_at: Some(Instant::now() + Duration::from_secs(120)),
+            expires_at: Some(Instant::now() + PAIR_CODE_TTL),
         });
         Ok(code)
     }
@@ -452,6 +457,10 @@ mod tests {
 
         let a1 = AuthState::load_or_init(&dir, false, false).unwrap();
         let tok1 = a1.session_token.clone();
+        // The startup code expires: it lands in the journal and a paired user never redeems it.
+        let exp = a1.pair_code.lock().unwrap().as_ref().unwrap().expires_at;
+        let exp = exp.expect("initial pair code must expire");
+        assert!(exp > Instant::now() && exp <= Instant::now() + INITIAL_PAIR_CODE_TTL);
         assert!(tok1.len() >= 32, "token too short: {tok1}");
 
         // Reuses persisted token when rotate=false
