@@ -1,6 +1,7 @@
 use serde::Serialize;
+use std::path::Path;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::process::Command;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -42,7 +43,46 @@ pub async fn collect_status() -> SystemStatus {
     }
 }
 
+/// How long one `nvidia-smi` reading is shared by every client polling `/api/status`.
+const GPU_CACHE_TTL: Duration = Duration::from_secs(30);
+
+static GPU_CACHE: tokio::sync::Mutex<Option<(Instant, Option<GpuStatus>)>> =
+    tokio::sync::Mutex::const_new(None);
+
 async fn collect_nvidia_gpu() -> Option<GpuStatus> {
+    // nvidia-smi wakes a runtime-suspended dGPU (hybrid laptops), so a phone polling the
+    // status bar would keep it powered. Report no GPU while it sleeps instead.
+    if nvidia_gpu_suspended(Path::new("/sys/bus/pci/devices")) {
+        return None;
+    }
+    // Holding the lock across the call also collapses concurrent misses into one nvidia-smi.
+    let mut cache = GPU_CACHE.lock().await;
+    if let Some((at, gpu)) = cache.as_ref()
+        && at.elapsed() < GPU_CACHE_TTL
+    {
+        return gpu.clone();
+    }
+    let gpu = query_nvidia_smi().await;
+    *cache = Some((Instant::now(), gpu.clone()));
+    gpu
+}
+
+/// True when an NVIDIA display controller under `pci_root` reports `runtime_status = suspended`.
+/// Missing sysfs (macOS, containers) means "unknown" and returns false.
+pub fn nvidia_gpu_suspended(pci_root: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(pci_root) else {
+        return false;
+    };
+    entries.flatten().any(|dev| {
+        let dir = dev.path();
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+        read("vendor").trim() == "0x10de"
+            && read("class").trim().starts_with("0x03")
+            && read("power/runtime_status").trim() == "suspended"
+    })
+}
+
+async fn query_nvidia_smi() -> Option<GpuStatus> {
     let out = tokio::time::timeout(
         Duration::from_secs(2),
         Command::new("nvidia-smi")
@@ -52,6 +92,8 @@ async fn collect_nvidia_gpu() -> Option<GpuStatus> {
             ])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
+            // A hung nvidia-smi must die with the timeout instead of piling up.
+            .kill_on_drop(true)
             .output(),
     )
     .await
@@ -140,5 +182,35 @@ MemAvailable:   16384000 kB
             })
         );
         assert_eq!(parse_nvidia_smi("bad,line"), None);
+    }
+
+    fn fake_pci(root: &Path, slot: &str, vendor: &str, class: &str, runtime: &str) {
+        let dev = root.join(slot);
+        std::fs::create_dir_all(dev.join("power")).unwrap();
+        std::fs::write(dev.join("vendor"), format!("{vendor}\n")).unwrap();
+        std::fs::write(dev.join("class"), format!("{class}\n")).unwrap();
+        std::fs::write(dev.join("power/runtime_status"), format!("{runtime}\n")).unwrap();
+    }
+
+    #[test]
+    fn detects_only_a_suspended_nvidia_display_controller() {
+        let root = std::env::temp_dir().join(format!("pocket-deck-pci-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(
+            !nvidia_gpu_suspended(&root),
+            "missing sysfs must not block nvidia-smi"
+        );
+
+        // Suspended NVIDIA HDMI audio and a suspended AMD iGPU are not the dGPU.
+        fake_pci(&root, "0000:01:00.1", "0x10de", "0x040300", "suspended");
+        fake_pci(&root, "0000:05:00.0", "0x1002", "0x030000", "suspended");
+        fake_pci(&root, "0000:01:00.0", "0x10de", "0x030000", "active");
+        assert!(!nvidia_gpu_suspended(&root));
+
+        fake_pci(&root, "0000:01:00.0", "0x10de", "0x030000", "suspended");
+        assert!(nvidia_gpu_suspended(&root));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
