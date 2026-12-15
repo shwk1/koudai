@@ -133,7 +133,6 @@ pub async fn upload_multipart(
         let base = raw_name.rsplit(['/', '\\']).next().unwrap_or(&raw_name);
         let safe_name = sanitize_filename(base)?;
 
-        let final_path = unique_dest_path(root, &safe_name).await;
         let mut nonce = [0u8; 4];
         let _ = getrandom::getrandom(&mut nonce);
         let tmp_name = format!(
@@ -176,10 +175,7 @@ pub async fn upload_multipart(
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         drop(file);
 
-        if fs::rename(&tmp_path, &final_path).await.is_err() {
-            let _ = fs::remove_file(&tmp_path).await;
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
+        let final_path = commit_unique(root, &tmp_path, &safe_name).await?;
 
         let meta = fs::metadata(&final_path)
             .await
@@ -208,26 +204,49 @@ pub async fn upload_multipart(
     Ok(saved)
 }
 
-async fn unique_dest_path(root: &Path, safe_name: &str) -> PathBuf {
-    let direct = root.join(safe_name);
-    if !fs::try_exists(&direct).await.unwrap_or(false) {
-        return direct;
-    }
+/// Move `tmp_path` to `safe_name` (or `stem-N.ext`) without ever replacing an existing file.
+/// The name is claimed with `create_new` (O_EXCL, atomic and works on any filesystem) before
+/// the rename, so concurrent uploads of the same name can no longer overwrite each other.
+/// Always consumes `tmp_path`.
+async fn commit_unique(
+    root: &Path,
+    tmp_path: &Path,
+    safe_name: &str,
+) -> Result<PathBuf, StatusCode> {
     let (stem, ext) = match safe_name.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s, Some(e)),
         _ => (safe_name, None),
     };
-    for idx in 1..=999 {
-        let candidate_name = match ext {
-            Some(e) => format!("{stem}-{idx}.{e}"),
-            None => format!("{stem}-{idx}"),
+    for idx in 0..=999 {
+        let candidate = match (idx, ext) {
+            (0, _) => root.join(safe_name),
+            (_, Some(e)) => root.join(format!("{stem}-{idx}.{e}")),
+            (_, None) => root.join(format!("{stem}-{idx}")),
         };
-        let candidate = root.join(candidate_name);
-        if !fs::try_exists(&candidate).await.unwrap_or(false) {
-            return candidate;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+            .await
+        {
+            Ok(_) => {
+                if fs::rename(tmp_path, &candidate).await.is_ok() {
+                    return Ok(candidate);
+                }
+                let _ = fs::remove_file(&candidate).await;
+                let _ = fs::remove_file(tmp_path).await;
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                let _ = fs::remove_file(tmp_path).await;
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
         }
     }
-    direct
+    let _ = fs::remove_file(tmp_path).await;
+    // All 1000 names are taken: refuse rather than overwrite.
+    Err(StatusCode::CONFLICT)
 }
 
 pub async fn download_file(root: &Path, raw_name: &str) -> Result<Response, StatusCode> {
@@ -292,5 +311,75 @@ mod tests {
         assert_eq!(sanitize_filename("a/b.txt"), Err(StatusCode::BAD_REQUEST));
         assert_eq!(sanitize_filename("a\\b.txt"), Err(StatusCode::BAD_REQUEST));
         assert_eq!(sanitize_filename("photo.jpg").as_deref(), Ok("photo.jpg"));
+    }
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pocket-deck-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn concurrent_commits_of_same_name_never_overwrite() {
+        let root = scratch_dir("commit-race");
+        let mut tmps = Vec::new();
+        for i in 0..8 {
+            let tmp = root.join(format!(".uploading-{i}"));
+            std::fs::write(&tmp, format!("content-{i}")).unwrap();
+            tmps.push(tmp);
+        }
+        let results = commit_all_concurrently(&root, &tmps).await;
+        let mut names: Vec<_> = results.iter().map(|p| p.clone().unwrap()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 8, "two uploads got the same final path");
+        let mut contents: Vec<_> = names
+            .iter()
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .collect();
+        contents.sort();
+        let expected: Vec<_> = (0..8).map(|i| format!("content-{i}")).collect();
+        assert_eq!(contents, expected, "an upload's content was lost");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    async fn commit_all_concurrently(
+        root: &Path,
+        tmps: &[PathBuf],
+    ) -> Vec<Result<PathBuf, StatusCode>> {
+        let handles: Vec<_> = tmps
+            .iter()
+            .map(|tmp| {
+                let (root, tmp) = (root.to_path_buf(), tmp.clone());
+                tokio::spawn(async move { commit_unique(&root, &tmp, "photo.jpg").await })
+            })
+            .collect();
+        let mut out = Vec::new();
+        for h in handles {
+            out.push(h.await.unwrap());
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn exhausted_names_conflict_instead_of_overwriting() {
+        let root = scratch_dir("commit-full");
+        std::fs::write(root.join("note.txt"), "ORIGINAL").unwrap();
+        for i in 1..=999 {
+            std::fs::write(root.join(format!("note-{i}.txt")), "").unwrap();
+        }
+        let tmp = root.join(".uploading-x");
+        std::fs::write(&tmp, "NEW").unwrap();
+        assert_eq!(
+            commit_unique(&root, &tmp, "note.txt").await,
+            Err(StatusCode::CONFLICT)
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("note.txt")).unwrap(),
+            "ORIGINAL"
+        );
+        assert!(!tmp.exists(), "temp file must be cleaned up");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
