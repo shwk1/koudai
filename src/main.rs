@@ -127,9 +127,13 @@ async fn main() {
                     "rotated session token at {}",
                     state_dir.join("session.token").display()
                 );
-                println!(
-                    "restart koudai to invalidate active sessions (e.g. systemctl --user restart koudai)"
-                );
+                if try_restart_user_service() {
+                    println!("restarted koudai.service");
+                } else {
+                    println!(
+                        "restart koudai to invalidate active sessions (e.g. systemctl --user restart koudai)"
+                    );
+                }
                 return;
             }
             Err(e) => {
@@ -418,6 +422,22 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
     println!("fresh pairing code (valid 120s):");
     print_qr_block(&display_ip, cfg.port, code);
     Ok(())
+}
+
+fn try_restart_user_service() -> bool {
+    let active = process::Command::new("systemctl")
+        .args(["--user", "is-active", "--quiet", "koudai"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !active {
+        return false;
+    }
+    process::Command::new("systemctl")
+        .args(["--user", "restart", "koudai"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn program_in_path(prog: &str) -> bool {
