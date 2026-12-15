@@ -27,9 +27,8 @@ pub fn ensure_shared_dir(dir: &Path) -> Result<PathBuf, String> {
 /// Strictly validate a single-segment filename (blocks traversal, separators, NULs, hidden dotfiles).
 pub fn sanitize_filename(raw: &str) -> Result<String, StatusCode> {
     let trimmed = raw.trim();
+    // starts_with('.') also rejects "." and "..".
     if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
         || trimmed.starts_with('.')
         || trimmed.contains('/')
         || trimmed.contains('\\')

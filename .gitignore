@@ -8,6 +8,9 @@
 config.toml
 data/
 
+# cargo-mutants reports
+mutants.out*/
+
 # Secrets and logs
 *.key
 *.pem
