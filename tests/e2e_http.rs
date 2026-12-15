@@ -78,16 +78,18 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
     std::fs::create_dir_all(&tmp).unwrap();
     let shared_dir = std::fs::canonicalize(&tmp).unwrap();
 
-    let mut cfg = Config::default();
-    cfg.shared_dir = shared_dir.to_string_lossy().into_owned();
-    cfg.actions = vec![ActionConfig {
-        id: "echo-ok".to_string(),
-        label: "Echo".to_string(),
-        program: "echo".to_string(),
-        args: vec!["hello-deck".to_string()],
-        timeout_secs: 5,
-        confirm: false,
-    }];
+    let cfg = Config {
+        shared_dir: shared_dir.to_string_lossy().into_owned(),
+        actions: vec![ActionConfig {
+            id: "echo-ok".to_string(),
+            label: "Echo".to_string(),
+            program: "echo".to_string(),
+            args: vec!["hello-deck".to_string()],
+            timeout_secs: 5,
+            confirm: false,
+        }],
+        ..Config::default()
+    };
 
     let auth = AuthState::load_or_init(&shared_dir, true, false).unwrap();
     let pair_code = auth.current_pair_code().unwrap();
@@ -140,7 +142,11 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
     assert_eq!(r.status, 401);
 
     // 5. Authenticated /api/me works
-    let r = send_raw(addr, &http_req("GET", "/api/me", addr, &[("Cookie", cookie_pair)], &[])).await;
+    let r = send_raw(
+        addr,
+        &http_req("GET", "/api/me", addr, &[("Cookie", cookie_pair)], &[]),
+    )
+    .await;
     assert_eq!(r.status, 200);
 
     // 6. Cross-site Origin on mutation is blocked (CSRF defense)
@@ -180,21 +186,46 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
     .await;
     assert_eq!(r.status, 201);
 
-    let r = send_raw(addr, &http_req("GET", "/api/files/nota.txt", addr, &[("Cookie", cookie_pair)], &[])).await;
+    let r = send_raw(
+        addr,
+        &http_req(
+            "GET",
+            "/api/files/nota.txt",
+            addr,
+            &[("Cookie", cookie_pair)],
+            &[],
+        ),
+    )
+    .await;
     assert_eq!(r.status, 200);
     assert_eq!(r.body, b"hola desde iphone");
-    assert_eq!(r.headers.get("x-content-type-options").map(String::as_str), Some("nosniff"));
+    assert_eq!(
+        r.headers.get("x-content-type-options").map(String::as_str),
+        Some("nosniff")
+    );
 
     let r = send_raw(
         addr,
-        &http_req("GET", "/api/files/..%2F..%2Fetc%2Fpasswd", addr, &[("Cookie", cookie_pair)], &[]),
+        &http_req(
+            "GET",
+            "/api/files/..%2F..%2Fetc%2Fpasswd",
+            addr,
+            &[("Cookie", cookie_pair)],
+            &[],
+        ),
     )
     .await;
     assert!(r.status == 400 || r.status == 404 || r.status == 403);
 
     let r = send_raw(
         addr,
-        &http_req("DELETE", "/api/files/nota.txt", addr, &[("Cookie", cookie_pair)], &[]),
+        &http_req(
+            "DELETE",
+            "/api/files/nota.txt",
+            addr,
+            &[("Cookie", cookie_pair)],
+            &[],
+        ),
     )
     .await;
     assert_eq!(r.status, 204);
@@ -206,20 +237,39 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
             "POST",
             "/api/clipboard",
             addr,
-            &[("Cookie", cookie_pair), ("Content-Type", "application/json")],
+            &[
+                ("Cookie", cookie_pair),
+                ("Content-Type", "application/json"),
+            ],
             br#"{"text":"clip-test"}"#,
         ),
     )
     .await;
     assert_eq!(r.status, 200);
-    let r = send_raw(addr, &http_req("GET", "/api/clipboard", addr, &[("Cookie", cookie_pair)], &[])).await;
+    let r = send_raw(
+        addr,
+        &http_req(
+            "GET",
+            "/api/clipboard",
+            addr,
+            &[("Cookie", cookie_pair)],
+            &[],
+        ),
+    )
+    .await;
     assert_eq!(r.status, 200);
     assert!(String::from_utf8_lossy(&r.body).contains("clip-test"));
 
     // 9. Allowlisted action runs; unknown action fails with 404
     let r = send_raw(
         addr,
-        &http_req("POST", "/api/actions/echo-ok", addr, &[("Cookie", cookie_pair)], &[]),
+        &http_req(
+            "POST",
+            "/api/actions/echo-ok",
+            addr,
+            &[("Cookie", cookie_pair)],
+            &[],
+        ),
     )
     .await;
     assert_eq!(r.status, 200);
@@ -227,7 +277,13 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
 
     let r = send_raw(
         addr,
-        &http_req("POST", "/api/actions/bash", addr, &[("Cookie", cookie_pair)], &[]),
+        &http_req(
+            "POST",
+            "/api/actions/bash",
+            addr,
+            &[("Cookie", cookie_pair)],
+            &[],
+        ),
     )
     .await;
     assert_eq!(r.status, 404);

@@ -72,7 +72,9 @@ impl Config {
     }
 
     pub fn max_upload_bytes(&self) -> usize {
-        self.max_upload_mb.saturating_mul(1024 * 1024).max(1024 * 1024)
+        self.max_upload_mb
+            .saturating_mul(1024 * 1024)
+            .max(1024 * 1024)
     }
 }
 
@@ -129,8 +131,7 @@ pub fn write_default_config(path: &Path, cfg: &Config) -> Result<(), String> {
     }
     let body = toml::to_string_pretty(cfg)
         .map_err(|e| format!("failed to serialize default config: {e}"))?;
-    fs::write(path, body)
-        .map_err(|e| format!("failed to write config {}: {e}", path.display()))
+    fs::write(path, body).map_err(|e| format!("failed to write config {}: {e}", path.display()))
 }
 
 #[cfg(test)]

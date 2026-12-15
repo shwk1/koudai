@@ -103,7 +103,9 @@ impl AuthState {
 
     /// Constant-time check against session cookie or Authorization: Bearer token.
     pub fn is_authenticated(&self, headers: &HeaderMap) -> bool {
-        if let Some(auth_val) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())
+        if let Some(auth_val) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
             && let Some(token) = auth_val.strip_prefix("Bearer ")
             && ct_str_eq(token.trim(), &self.session_token)
         {
@@ -203,9 +205,7 @@ impl AuthState {
 
 /// Guard against cross-site request forgery on mutating endpoints.
 pub fn verify_same_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
-    if let Some(sec_site) = headers
-        .get("sec-fetch-site")
-        .and_then(|v| v.to_str().ok())
+    if let Some(sec_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
         && sec_site.eq_ignore_ascii_case("cross-site")
     {
         return Err(StatusCode::FORBIDDEN);
@@ -260,8 +260,7 @@ fn create_persisted_token(path: &Path) -> Result<String, String> {
     }
     #[cfg(not(unix))]
     {
-        fs::write(path, &token)
-            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+        fs::write(path, &token).map_err(|e| format!("failed to write {}: {e}", path.display()))?;
     }
     Ok(token)
 }
@@ -298,11 +297,11 @@ mod tests {
     #[test]
     fn pairing_is_single_use_and_rate_limited() {
         let auth = AuthState::for_test("tok123", "ABCD-2345");
-        assert_eq!(auth.redeem_pair_code("wrong"), Err(StatusCode::UNAUTHORIZED));
         assert_eq!(
-            auth.redeem_pair_code("abcd-2345").as_deref(),
-            Ok("tok123")
+            auth.redeem_pair_code("wrong"),
+            Err(StatusCode::UNAUTHORIZED)
         );
+        assert_eq!(auth.redeem_pair_code("abcd-2345").as_deref(), Ok("tok123"));
         // Second attempt with same code fails (single-use)
         assert_eq!(
             auth.redeem_pair_code("ABCD-2345"),
@@ -314,7 +313,10 @@ mod tests {
     fn lockout_triggers_after_five_failures() {
         let auth = AuthState::for_test("tok123", "ABCD-2345");
         for _ in 0..5 {
-            assert_eq!(auth.redeem_pair_code("BAD1-BAD2"), Err(StatusCode::UNAUTHORIZED));
+            assert_eq!(
+                auth.redeem_pair_code("BAD1-BAD2"),
+                Err(StatusCode::UNAUTHORIZED)
+            );
         }
         assert_eq!(
             auth.redeem_pair_code("ABCD-2345"),

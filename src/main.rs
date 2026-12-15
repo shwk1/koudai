@@ -242,7 +242,12 @@ fn print_qr_block(display_ip: &str, port: u16, pair_code: &str) {
 fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
     let token_path = config::default_state_dir().join("session.token");
     let token = std::fs::read_to_string(&token_path)
-        .map_err(|e| format!("cannot read {} ({e}); is pocket-deck running?", token_path.display()))?
+        .map_err(|e| {
+            format!(
+                "cannot read {} ({e}); is pocket-deck running?",
+                token_path.display()
+            )
+        })?
         .trim()
         .to_string();
 

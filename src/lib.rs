@@ -65,7 +65,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/actions/{id}", post(post_run_action))
         .route(
             "/api/files",
-            get(get_files).post(post_upload_files).layer(DefaultBodyLimit::max(max_upload)),
+            get(get_files)
+                .post(post_upload_files)
+                .layer(DefaultBodyLimit::max(max_upload)),
         )
         .route(
             "/api/files/{name}",
@@ -106,10 +108,7 @@ async fn require_auth(
 async fn serve_index() -> impl IntoResponse {
     let mut resp = Html(INDEX_HTML).into_response();
     let hdrs = resp.headers_mut();
-    hdrs.insert(
-        header::X_FRAME_OPTIONS,
-        HeaderValue::from_static("DENY"),
-    );
+    hdrs.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     hdrs.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -167,7 +166,9 @@ async fn post_logout(headers: HeaderMap) -> Result<Response, StatusCode> {
     Ok(resp)
 }
 
-async fn post_pair_new(State(state): State<Arc<AppState>>) -> Result<Json<PairCodeResp>, StatusCode> {
+async fn post_pair_new(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<PairCodeResp>, StatusCode> {
     let code = state
         .auth
         .mint_pair_code()
