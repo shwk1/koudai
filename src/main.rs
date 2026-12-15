@@ -5,13 +5,16 @@ use pocket_deck::files::ensure_shared_dir;
 use pocket_deck::{AppState, build_router};
 use qrcode::QrCode;
 use qrcode::render::unicode;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 
 struct CliArgs {
+    pair_only: bool,
     config_path: PathBuf,
     bind: Option<String>,
     port: Option<u16>,
@@ -22,6 +25,7 @@ struct CliArgs {
 
 fn parse_args() -> Result<CliArgs, String> {
     let mut args = CliArgs {
+        pair_only: false,
         config_path: config::default_config_path(),
         bind: None,
         port: None,
@@ -33,6 +37,7 @@ fn parse_args() -> Result<CliArgs, String> {
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            "pair" => args.pair_only = true,
             "-h" | "--help" => {
                 print_help();
                 process::exit(0);
@@ -65,6 +70,7 @@ pocket-deck {} — mobile ↔ Linux companion (PWA + files + clipboard + action 
 
 USAGE:
   pocket-deck [OPTIONS]
+  pocket-deck pair [OPTIONS]   Mint a fresh 120s pairing code & QR from the running server
 
 OPTIONS:
   --config <PATH>   Path to config.toml (default: ~/.config/pocket-deck/config.toml)
@@ -116,6 +122,14 @@ async fn main() {
         cfg.port = p;
     }
 
+    if cli.pair_only {
+        if let Err(e) = request_and_print_pair_qr(&cfg) {
+            eprintln!("error: {e}");
+            process::exit(1);
+        }
+        return;
+    }
+
     let shared_dir = match ensure_shared_dir(&cfg.resolved_shared_dir()) {
         Ok(p) => p,
         Err(e) => {
@@ -155,27 +169,10 @@ async fn main() {
         ip if ip.is_unspecified() => detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string()),
         ip => ip.to_string(),
     };
-    let base_url = format!("http://{display_ip}:{}", local_addr.port());
-    let pair_url = format!("{base_url}/pair?code={pair_code}");
-
     println!("pocket-deck listening on http://{local_addr}");
     println!("config:     {}", cli.config_path.display());
     println!("shared dir: {}", shared_dir.display());
-    println!("pair code:  {pair_code}");
-    println!("pair url:   {pair_url}");
-    if let Some(ts_ip) = detect_tailscale_ip() {
-        println!("tailscale:  http://{ts_ip}:{}/pair?code={pair_code}", local_addr.port());
-    }
-
-    if let Ok(qr) = QrCode::new(pair_url.as_bytes()) {
-        let rendered = qr
-            .render::<unicode::Dense1x2>()
-            .dark_color(unicode::Dense1x2::Light)
-            .light_color(unicode::Dense1x2::Dark)
-            .quiet_zone(true)
-            .build();
-        println!("\n{rendered}");
-    }
+    print_qr_block(&display_ip, local_addr.port(), &pair_code);
 
     let state = Arc::new(AppState {
         config: cfg,
@@ -222,4 +219,82 @@ fn detect_tailscale_ip() -> Option<String> {
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
     println!("\nshutting down pocket-deck...");
+}
+
+fn print_qr_block(display_ip: &str, port: u16, pair_code: &str) {
+    let pair_url = format!("http://{display_ip}:{port}/pair?code={pair_code}");
+    println!("pair code:  {pair_code}");
+    println!("pair url:   {pair_url}");
+    if let Some(ts_ip) = detect_tailscale_ip() {
+        println!("tailscale:  http://{ts_ip}:{port}/pair?code={pair_code}");
+    }
+    if let Ok(qr) = QrCode::new(pair_url.as_bytes()) {
+        let rendered = qr
+            .render::<unicode::Dense1x2>()
+            .dark_color(unicode::Dense1x2::Light)
+            .light_color(unicode::Dense1x2::Dark)
+            .quiet_zone(true)
+            .build();
+        println!("\n{rendered}");
+    }
+}
+
+fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
+    let token_path = config::default_state_dir().join("session.token");
+    let token = std::fs::read_to_string(&token_path)
+        .map_err(|e| format!("cannot read {} ({e}); is pocket-deck running?", token_path.display()))?
+        .trim()
+        .to_string();
+
+    let connect_ip = if cfg.bind == "0.0.0.0" || cfg.bind == "::" {
+        "127.0.0.1"
+    } else {
+        cfg.bind.as_str()
+    };
+    let addr: SocketAddr = format!("{connect_ip}:{}", cfg.port)
+        .parse()
+        .map_err(|e| format!("invalid address {connect_ip}:{}: {e}", cfg.port))?;
+
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|e| format!("cannot connect to running pocket-deck at {addr}: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+
+    let req = format!(
+        "POST /api/pair/new HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("write failed: {e}"))?;
+
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read failed: {e}"))?;
+
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("malformed HTTP response")?;
+    let head = String::from_utf8_lossy(&raw[..split]);
+    let status_line = head.lines().next().unwrap_or("");
+    if !status_line.contains(" 200 ") {
+        return Err(format!("server rejected pair request: {status_line}"));
+    }
+
+    let body = &raw[split + 4..];
+    let parsed: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("invalid JSON response: {e}"))?;
+    let code = parsed
+        .get("code")
+        .and_then(|v| v.as_str())
+        .ok_or("missing 'code' in response")?;
+
+    let display_ip = if cfg.bind == "0.0.0.0" || cfg.bind == "::" {
+        detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string())
+    } else {
+        cfg.bind.clone()
+    };
+    println!("fresh pairing code (valid 120s):");
+    print_qr_block(&display_ip, cfg.port, code);
+    Ok(())
 }
