@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use subtle::ConstantTimeEq;
 
 mod settings;
+mod status;
 
 const ADMIN_HTML: &str = include_str!("../web/admin.html");
 const COOKIE: &str = "kd_admin";
@@ -69,6 +70,7 @@ pub fn router_with_state_dir(
             "/api/admin/settings",
             get(settings::get_settings).put(settings::put_settings),
         )
+        .route("/api/admin/status", get(status::get_status))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,

@@ -3,6 +3,7 @@ pub mod admin;
 pub mod auth;
 pub mod clipboard;
 pub mod config;
+pub mod doctor;
 pub mod files;
 pub mod running;
 pub mod system;
