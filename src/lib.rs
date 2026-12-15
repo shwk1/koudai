@@ -33,12 +33,7 @@ pub struct AppState {
 }
 
 #[derive(Deserialize)]
-struct PairQuery {
-    code: String,
-}
-
-#[derive(Deserialize)]
-struct PairBody {
+struct PairCode {
     code: String,
 }
 
@@ -157,7 +152,7 @@ async fn get_pair_redirect(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Query(q): Query<PairQuery>,
+    Query(q): Query<PairCode>,
 ) -> Result<Response, StatusCode> {
     state
         .auth
@@ -174,7 +169,7 @@ async fn post_pair_json(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<PairBody>,
+    Json(body): Json<PairCode>,
 ) -> Result<Response, StatusCode> {
     verify_same_origin(&headers)?;
     state

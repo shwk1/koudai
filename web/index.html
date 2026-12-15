@@ -687,9 +687,10 @@
           sub.textContent = `${status} · ${doneInfo.duration_ms}ms`;
           setOutputMeta(`${status} · ${doneInfo.duration_ms}ms`, kind);
         } else {
-          btn.dataset.state = 'ok';
-          sub.textContent = defaultSub;
-          setOutputMeta('Done', 'ok');
+          btn.dataset.state = 'fail';
+          sub.textContent = 'Connection lost';
+          setOutputMeta('Connection lost', 'warn');
+          toast('Stream ended without result');
         }
       } catch (err) {
         btn.dataset.state = 'fail';

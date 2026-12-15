@@ -1,6 +1,8 @@
 //! ADR 0002 security-boundary regression suite (issue #8).
 //! Every test boots a real router on an ephemeral port and speaks raw HTTP.
 
+mod common;
+
 use koudai::auth::AuthState;
 use koudai::clipboard::ClipboardBridge;
 use koudai::config::Config;
@@ -9,8 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -95,43 +96,9 @@ async fn send(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> Resp {
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
-    for (k, v) in headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
-    }
-    if !body.is_empty() {
-        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
-    }
-    head.push_str("\r\n");
-    let mut req = head.into_bytes();
-    req.extend_from_slice(body);
-
-    let mut s = TcpStream::connect(addr).await.unwrap();
-    // The server may answer (e.g. 413) and close before reading the whole body.
-    let _ = s.write_all(&req).await;
-    let _ = s.flush().await;
-    let mut buf = Vec::new();
-    let _ = s.read_to_end(&mut buf).await;
-
-    let split = buf
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .expect("missing HTTP header terminator");
-    let head = String::from_utf8_lossy(&buf[..split]).into_owned();
-    let mut lines = head.split("\r\n");
-    let status = lines
-        .next()
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    let hdrs = lines
-        .filter_map(|l| l.split_once(':'))
-        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
-        .collect();
-    (status, hdrs, buf[split + 4..].to_vec())
+    let req = common::http_req(method, path, addr, headers, body);
+    let resp = common::send_raw(addr, &req).await;
+    (resp.status, resp.headers.into_iter().collect(), resp.body)
 }
 
 impl Harness {

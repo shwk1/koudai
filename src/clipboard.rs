@@ -29,7 +29,7 @@ impl Backend {
 
     fn read_cmd(self) -> Option<(&'static str, &'static [&'static str])> {
         match self {
-            Backend::Wayland => Some(("wl-paste", &["--no-newline"])),
+            Backend::Wayland => Some(("wl-paste", &["--no-newline", "--type", "text"])),
             Backend::Xclip => Some(("xclip", &["-selection", "clipboard", "-o"])),
             Backend::Xsel => Some(("xsel", &["--clipboard", "--output"])),
             Backend::MacOs => Some(("pbpaste", &[])),
@@ -78,6 +78,7 @@ impl ClipboardBridge {
                     .args(args)
                     .stdin(Stdio::null())
                     .stderr(Stdio::null())
+                    .kill_on_drop(true)
                     .output(),
             )
             .await
