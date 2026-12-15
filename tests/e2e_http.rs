@@ -290,3 +290,82 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// Regression: an upload over `max_upload_mb` must answer exactly 413 (ADR 0002), not 400,
+/// even though the route-level body limit trips before the per-file byte counter.
+#[tokio::test]
+async fn oversized_upload_is_413_and_leaves_no_temp_file() {
+    let tmp = std::env::temp_dir().join(format!("pocket-deck-e2e-413-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let shared_dir = std::fs::canonicalize(&tmp).unwrap();
+
+    let cfg = Config {
+        shared_dir: shared_dir.to_string_lossy().into_owned(),
+        max_upload_mb: 1,
+        ..Config::default()
+    };
+    let auth = AuthState::load_or_init(&shared_dir, true, false).unwrap();
+    let pair_code = auth.current_pair_code().unwrap();
+    let state = Arc::new(AppState {
+        config: cfg,
+        shared_dir: shared_dir.clone(),
+        auth,
+        clipboard: ClipboardBridge::new(false),
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = build_router(state);
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let pair_path = format!("/pair?code={pair_code}");
+    let r = send_raw(addr, &http_req("GET", &pair_path, addr, &[], &[])).await;
+    assert_eq!(r.status, 303);
+    let set_cookie = r.headers.get("set-cookie").expect("missing Set-Cookie");
+    let cookie_pair = set_cookie.split(';').next().unwrap().to_string();
+
+    let boundary = "----pdBigBoundary";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(&vec![b'A'; 2 * 1024 * 1024]);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let ct = format!("multipart/form-data; boundary={boundary}");
+    let req = http_req(
+        "POST",
+        "/api/files",
+        addr,
+        &[("Cookie", &cookie_pair), ("Content-Type", &ct)],
+        &body,
+    );
+
+    // The server may answer and stop reading before the whole body is sent, so a failed
+    // write is expected; only the response status matters.
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let _ = stream.write_all(&req).await;
+    let _ = stream.flush().await;
+    let mut buf = Vec::new();
+    let _ = stream.read_to_end(&mut buf).await;
+    let head = String::from_utf8_lossy(&buf);
+    let status = head.split_whitespace().nth(1).expect("no status line");
+    assert_eq!(
+        status,
+        "413",
+        "response head: {}",
+        head.lines().next().unwrap_or("")
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let leftovers: Vec<_> = std::fs::read_dir(&shared_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".uploading-") || n.starts_with("big"))
+        .collect();
+    assert!(leftovers.is_empty(), "orphaned files: {leftovers:?}");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -1,5 +1,6 @@
 use axum::body::Body;
 use axum::extract::Multipart;
+use axum::extract::multipart::MultipartError;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde::Serialize;
@@ -103,6 +104,16 @@ pub async fn list_files(root: &Path) -> Result<Vec<FileEntry>, StatusCode> {
     Ok(entries)
 }
 
+/// The route's body limit trips before our per-file counter, so surface it as 413;
+/// every other multipart failure stays a plain 400 (never leak 5xx for client input).
+fn multipart_status(err: &MultipartError) -> StatusCode {
+    if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        StatusCode::PAYLOAD_TOO_LARGE
+    } else {
+        StatusCode::BAD_REQUEST
+    }
+}
+
 pub async fn upload_multipart(
     root: &Path,
     mut multipart: Multipart,
@@ -112,7 +123,7 @@ pub async fn upload_multipart(
     while let Some(mut field) = multipart
         .next_field()
         .await
-        .map_err(|_| StatusCode::BAD_REQUEST)?
+        .map_err(|e| multipart_status(&e))?
     {
         let raw_name = field
             .file_name()
@@ -152,10 +163,10 @@ pub async fn upload_multipart(
                     }
                 }
                 Ok(None) => break,
-                Err(_) => {
+                Err(e) => {
                     drop(file);
                     let _ = fs::remove_file(&tmp_path).await;
-                    return Err(StatusCode::BAD_REQUEST);
+                    return Err(multipart_status(&e));
                 }
             }
         }
