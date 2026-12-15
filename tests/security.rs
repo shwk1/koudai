@@ -297,6 +297,23 @@ async fn forwarded_proto_https_from_loopback_proxy_yields_https_url() {
 }
 
 #[tokio::test]
+async fn index_csp_lets_the_page_register_its_own_service_worker() {
+    // Without worker-src, the browser falls back to script-src ('unsafe-inline' only) and
+    // blocks /sw.js, silently disabling the offline PWA.
+    let h = harness(1).await;
+    let (st, headers, _) = send(h.addr, "GET", "/", &[], b"").await;
+    assert_eq!(st, 200);
+    let csp = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-security-policy"))
+        .map(|(_, v)| v.as_str())
+        .unwrap();
+    assert!(csp.contains("worker-src 'self'"), "{csp}");
+    let (st, _, _) = send(h.addr, "GET", "/sw.js", &[], b"").await;
+    assert_eq!(st, 200, "sw.js must be reachable without a session");
+}
+
+#[tokio::test]
 async fn mutations_with_foreign_origin_or_cross_site_are_forbidden() {
     let h = harness(1).await;
     std::fs::write(h.shared.join("keep.txt"), "x").unwrap();
