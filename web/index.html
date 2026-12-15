@@ -34,6 +34,12 @@
     .net-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
     .net-badge.offline .net-dot { background: var(--err); }
     .net-badge.offline { color: #ff8e88; border-color: #6e2626; }
+    .sys-bar {
+      display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted);
+      margin: -6px 0 12px 0; padding: 6px 10px; background: var(--card);
+      border: 1px solid var(--border); border-radius: 10px;
+    }
+    .sys-bar span strong { color: var(--text); font-weight: 600; }
     .hdr-actions { display: flex; gap: 8px; }
     button, .btn {
       appearance: none; border: 1px solid var(--border); background: var(--card); color: var(--text);
@@ -114,6 +120,8 @@
         <button class="small danger" id="btn-logout">Lock</button>
       </div>
     </header>
+
+    <div id="sys-bar" class="sys-bar hidden"></div>
 
     <div id="pair-banner" class="card hidden">
       <div class="row" style="justify-content:space-between;margin-top:0;">
@@ -408,6 +416,28 @@
       }
     });
 
+    let statusTimer = null;
+    async function loadStatus() {
+      try {
+        const res = await api('/api/status');
+        if (!res.ok) return;
+        const s = await res.json();
+        const parts = [];
+        if (typeof s.load_1m === 'number') parts.push('Load <strong>' + s.load_1m.toFixed(2) + '</strong>');
+        if (typeof s.ram_used_mb === 'number' && typeof s.ram_total_mb === 'number') {
+          parts.push('RAM <strong>' + (s.ram_used_mb / 1024).toFixed(1) + '/' + (s.ram_total_mb / 1024).toFixed(1) + ' GB</strong>');
+        }
+        if (s.gpu) {
+          parts.push('VRAM <strong>' + (s.gpu.vram_used_mb / 1024).toFixed(1) + '/' + (s.gpu.vram_total_mb / 1024).toFixed(1) + ' GB</strong> (' + s.gpu.util_pct + '%)');
+        }
+        const bar = $('sys-bar');
+        if (parts.length) {
+          bar.innerHTML = parts.map(p => '<span>' + p + '</span>').join('');
+          bar.classList.remove('hidden');
+        }
+      } catch (_) {}
+    }
+
     async function boot() {
       try {
         const res = await api('/api/me');
@@ -416,6 +446,14 @@
         $('upload-limit').textContent = 'Max ' + info.max_upload_mb + ' MB';
         showApp();
         await loadDeck();
+        loadStatus();
+        if (!statusTimer) {
+          statusTimer = setInterval(() => {
+            if (document.visibilityState === 'visible' && !$('app-view').classList.contains('hidden')) {
+              loadStatus();
+            }
+          }, 10000);
+        }
       } catch (err) {
         if (err && err.message === 'Unauthorized') return;
         showError((err && err.message) ? err.message : 'Unable to connect to Pocket Deck.');

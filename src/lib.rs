@@ -3,6 +3,7 @@ pub mod auth;
 pub mod clipboard;
 pub mod config;
 pub mod files;
+pub mod system;
 
 use crate::auth::{AuthState, verify_same_origin};
 use crate::clipboard::ClipboardBridge;
@@ -61,6 +62,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     let protected_api = Router::new()
         .route("/api/me", get(get_me))
+        .route("/api/status", get(get_status))
         .route("/api/pair/new", post(post_pair_new))
         .route("/api/actions", get(get_actions))
         .route("/api/actions/{id}", post(post_run_action))
@@ -195,6 +197,10 @@ async fn get_me(State(state): State<Arc<AppState>>) -> Json<MeInfo> {
     Json(MeInfo {
         max_upload_mb: state.config.max_upload_mb,
     })
+}
+
+async fn get_status() -> Json<system::SystemStatus> {
+    Json(system::collect_status().await)
 }
 
 async fn get_actions(State(state): State<Arc<AppState>>) -> Json<Vec<actions::ActionSummary>> {
