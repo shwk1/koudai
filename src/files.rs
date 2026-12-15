@@ -264,8 +264,7 @@ pub async fn download_file(root: &Path, raw_name: &str) -> Result<Response, Stat
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("download.bin");
-    let safe_hdr_name = filename.replace('"', "_");
-    let disp = format!("attachment; filename=\"{safe_hdr_name}\"");
+    let disp = content_disposition(filename);
 
     let mut resp = Response::new(Body::from_stream(stream));
     *resp.status_mut() = StatusCode::OK;
@@ -287,6 +286,28 @@ pub async fn download_file(root: &Path, raw_name: &str) -> Result<Response, Stat
     Ok(resp)
 }
 
+/// RFC 6266 attachment header that is always valid ASCII: a `filename` fallback for old
+/// clients plus `filename*` (RFC 5987) carrying the exact UTF-8 name. Plain
+/// `filename="café.pdf"` was rejected by `HeaderValue::from_str`, so the header vanished.
+fn content_disposition(name: &str) -> String {
+    let fallback: String = name
+        .chars()
+        .map(|c| match c {
+            ' '..='~' if c != '"' && c != '\\' => c,
+            _ => '_',
+        })
+        .collect();
+    let mut encoded = String::with_capacity(name.len() * 3);
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+            encoded.push(b as char);
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
 pub async fn delete_file(root: &Path, raw_name: &str) -> Result<StatusCode, StatusCode> {
     let path = resolve_existing_child(root, raw_name).await?;
     fs::remove_file(path)
@@ -298,6 +319,23 @@ pub async fn delete_file(root: &Path, raw_name: &str) -> Result<StatusCode, Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_disposition_keeps_non_ascii_names_and_is_a_valid_header() {
+        let d = content_disposition("café ñ.pdf");
+        assert_eq!(
+            d,
+            "attachment; filename=\"caf_ _.pdf\"; filename*=UTF-8''caf%C3%A9%20%C3%B1.pdf"
+        );
+        assert!(HeaderValue::from_str(&d).is_ok());
+
+        let d = content_disposition(r#"a"b\c;d.txt"#);
+        assert_eq!(
+            d,
+            "attachment; filename=\"a_b_c;d.txt\"; filename*=UTF-8''a%22b%5Cc%3Bd.txt"
+        );
+        assert!(HeaderValue::from_str(&d).is_ok());
+    }
 
     #[test]
     fn sanitize_rejects_traversal_and_hidden_files() {
