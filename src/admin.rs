@@ -6,6 +6,8 @@
 //! loopback, "is the peer local" proves nothing here; access instead needs a single-use
 //! token (printed to the terminal), plus Host/Origin checks against DNS rebinding and CSRF.
 
+mod pair;
+
 use crate::actions;
 use crate::config::{self, ActionConfig};
 use axum::extract::{Query, Request, State};
@@ -28,6 +30,8 @@ pub struct AdminState {
     login_token: Mutex<Option<String>>,
     session: String,
     port: u16,
+    /// Where the running server keeps `running.json` and `session.token`.
+    state_dir: PathBuf,
 }
 
 fn random_hex(n: usize) -> Result<String, String> {
@@ -41,16 +45,26 @@ fn eq(a: &str, b: &str) -> bool {
 }
 
 pub fn router(config_path: PathBuf, port: u16) -> Result<(Router, String), String> {
+    router_with_state_dir(config_path, port, config::default_state_dir())
+}
+
+pub fn router_with_state_dir(
+    config_path: PathBuf,
+    port: u16,
+    state_dir: PathBuf,
+) -> Result<(Router, String), String> {
     let login = random_hex(24)?;
     let state = Arc::new(AdminState {
         config_path,
         login_token: Mutex::new(Some(login.clone())),
         session: random_hex(32)?,
         port,
+        state_dir,
     });
     let api = Router::new()
         .route("/api/admin/actions", get(get_actions).put(put_actions))
         .route("/api/admin/test", post(post_test))
+        .route("/api/admin/pair", post(pair::post_pair))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
