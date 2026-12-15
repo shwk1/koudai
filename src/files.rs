@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
+use tokio_util::io::ReaderStream;
 
 #[derive(Debug, Serialize)]
 pub struct FileEntry {
@@ -216,9 +217,16 @@ async fn unique_dest_path(root: &Path, safe_name: &str) -> PathBuf {
 
 pub async fn download_file(root: &Path, raw_name: &str) -> Result<Response, StatusCode> {
     let path = resolve_existing_child(root, raw_name).await?;
-    let bytes = fs::read(&path)
+    let file = fs::File::open(&path)
         .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let size = file
+        .metadata()
+        .await
+        .map(|m| m.len())
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let stream = ReaderStream::new(file);
+
     let filename = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -226,7 +234,7 @@ pub async fn download_file(root: &Path, raw_name: &str) -> Result<Response, Stat
     let safe_hdr_name = filename.replace('"', "_");
     let disp = format!("attachment; filename=\"{safe_hdr_name}\"");
 
-    let mut resp = Response::new(Body::from(bytes));
+    let mut resp = Response::new(Body::from_stream(stream));
     *resp.status_mut() = StatusCode::OK;
     let hdrs = resp.headers_mut();
     hdrs.insert(
@@ -237,6 +245,9 @@ pub async fn download_file(root: &Path, raw_name: &str) -> Result<Response, Stat
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    if let Ok(len_val) = HeaderValue::from_str(&size.to_string()) {
+        hdrs.insert(header::CONTENT_LENGTH, len_val);
+    }
     if let Ok(val) = HeaderValue::from_str(&disp) {
         hdrs.insert(header::CONTENT_DISPOSITION, val);
     }

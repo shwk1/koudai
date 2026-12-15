@@ -84,6 +84,12 @@
 <body>
   <div id="toast" class="toast hidden"></div>
 
+  <div id="error-view" class="card hidden" style="max-width:420px;margin:48px auto;">
+    <h2 style="margin-top:0;">Cannot reach PC</h2>
+    <p id="error-msg" class="muted">Pocket Deck server is unreachable. Check Wi-Fi / Tailscale and retry.</p>
+    <button id="btn-retry" class="primary" style="width:100%;">Retry</button>
+  </div>
+
   <div id="lock-view" class="card hidden" style="max-width:420px;margin:48px auto;">
     <h2 style="margin-top:0;">Pair this device</h2>
     <p class="muted">Scan the QR shown in your Linux terminal, or enter the pairing code:</p>
@@ -187,14 +193,25 @@
     }
 
     function showLocked() {
+      $('error-view').classList.add('hidden');
       $('app-view').classList.add('hidden');
       $('lock-view').classList.remove('hidden');
     }
 
+    function showError(msg) {
+      $('app-view').classList.add('hidden');
+      $('lock-view').classList.add('hidden');
+      $('error-msg').textContent = msg;
+      $('error-view').classList.remove('hidden');
+    }
+
     function showApp() {
+      $('error-view').classList.add('hidden');
       $('lock-view').classList.add('hidden');
       $('app-view').classList.remove('hidden');
     }
+
+    $('btn-retry').addEventListener('click', () => boot());
 
     function switchTab(tab) {
       currentTab = tab;
@@ -387,11 +404,15 @@
     async function boot() {
       try {
         const res = await api('/api/me');
+        if (!res.ok) throw new Error('Server returned HTTP ' + res.status);
         const info = await res.json();
         $('upload-limit').textContent = 'Max ' + info.max_upload_mb + ' MB';
         showApp();
         await loadDeck();
-      } catch (_) {}
+      } catch (err) {
+        if (err && err.message === 'Unauthorized') return;
+        showError((err && err.message) ? err.message : 'Unable to connect to Pocket Deck.');
+      }
     }
 
     boot();
