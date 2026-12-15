@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
   <link rel="icon" href="data:,">
-  <title>Koudai · Administración</title>
+  <title>Koudai · Admin</title>
   <style>
     :root {
       color-scheme: dark;
@@ -152,10 +152,10 @@
 
   <div class="shell">
     <header>
-      <h1>Koudai <span class="badge">Administración local</span> <span id="dirty-badge" class="badge dirty hidden">Cambios sin guardar</span></h1>
+      <h1>Koudai <span class="badge">Local admin</span> <span id="dirty-badge" class="badge dirty hidden">Unsaved changes</span></h1>
       <div class="hdr-actions">
-        <button id="btn-revert" class="small ghost" disabled>Descartar cambios</button>
-        <button id="btn-save" class="primary" disabled>Guardar cambios</button>
+        <button id="btn-revert" class="small ghost" disabled>Discard changes</button>
+        <button id="btn-save" class="primary" disabled>Save changes</button>
       </div>
     </header>
 
@@ -165,8 +165,8 @@
       <section>
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-            <h2 style="margin:0;">Botones del Deck</h2>
-            <button id="btn-new" class="small">+ Nuevo botón</button>
+            <h2 style="margin:0;">Deck buttons</h2>
+            <button id="btn-new" class="small">+ New button</button>
           </div>
           <div id="list"></div>
         </div>
@@ -174,54 +174,54 @@
 
       <section>
         <div class="card">
-          <h2 id="form-title">Nuevo botón</h2>
-          <label for="f-template">Plantilla de ejemplo</label>
+          <h2 id="form-title">New button</h2>
+          <label for="f-template">Example template</label>
           <select id="f-template"></select>
-          <div class="help">Rellena el formulario; revisa los valores antes de añadir.</div>
+          <div class="help">Fills in the form; review the values before adding.</div>
 
           <form id="form" autocomplete="off" novalidate>
             <div class="two">
               <div>
-                <label for="f-label">Etiqueta</label>
-                <input type="text" id="f-label" maxlength="80" placeholder="Bloquear sesión">
+                <label for="f-label">Label</label>
+                <input type="text" id="f-label" maxlength="80" placeholder="Lock session">
               </div>
               <div>
                 <label for="f-id">ID</label>
                 <input type="text" id="f-id" maxlength="64" placeholder="lock-session" spellcheck="false">
               </div>
             </div>
-            <div class="help">ID: único, solo <code>a-z 0-9 _ -</code>, de 1 a 64 caracteres. Etiqueta y programa no pueden estar vacíos.</div>
+            <div class="help">ID: unique, only <code>a-z 0-9 _ -</code>, 1 to 64 characters. Label and program cannot be empty.</div>
 
-            <label for="f-program">Programa</label>
+            <label for="f-program">Program</label>
             <input type="text" id="f-program" placeholder="loginctl" spellcheck="false">
-            <div class="help">Se ejecuta directamente, sin shell: no hay pipes, redirecciones ni expansión de variables.</div>
+            <div class="help">Runs directly, without a shell: no pipes, redirections or variable expansion.</div>
 
-            <label for="f-args">Argumentos (uno por línea)</label>
+            <label for="f-args">Arguments (one per line)</label>
             <textarea id="f-args" placeholder="lock-session" spellcheck="false"></textarea>
-            <div class="help">Cada línea es un argumento literal; los espacios dentro de una línea no se separan.</div>
+            <div class="help">Each line is one literal argument; spaces inside a line are not split.</div>
 
             <div class="two">
               <div>
-                <label for="f-timeout">Tiempo límite (s)</label>
+                <label for="f-timeout">Timeout (s)</label>
                 <input type="number" id="f-timeout" min="1" max="300" step="1" value="10">
-                <div class="help">Entre 1 y 300.</div>
+                <div class="help">Between 1 and 300.</div>
               </div>
               <div>
-                <label for="f-group">Grupo (opcional)</label>
-                <input type="text" id="f-group" list="group-options" maxlength="40" placeholder="Sistema">
+                <label for="f-group">Group (optional)</label>
+                <input type="text" id="f-group" list="group-options" maxlength="40" placeholder="System">
                 <datalist id="group-options"></datalist>
               </div>
             </div>
-            <label class="check"><input type="checkbox" id="f-confirm"> Pedir confirmación en el móvil antes de ejecutar</label>
+            <label class="check"><input type="checkbox" id="f-confirm"> Ask for confirmation on the phone before running</label>
 
             <div id="form-msg" class="msg hidden" role="alert"></div>
 
             <div class="row">
-              <button type="submit" id="btn-apply" class="primary">Añadir a la lista</button>
-              <button type="button" id="btn-test">Probar</button>
-              <button type="button" id="btn-cancel" class="ghost hidden">Cancelar edición</button>
+              <button type="submit" id="btn-apply" class="primary">Add to list</button>
+              <button type="button" id="btn-test">Test</button>
+              <button type="button" id="btn-cancel" class="ghost hidden">Cancel editing</button>
             </div>
-            <div class="help" style="margin-top:8px;">«Añadir/Actualizar» solo cambia el borrador; nada se aplica hasta pulsar «Guardar cambios». «Probar» ejecuta el comando en este PC sin guardar.</div>
+            <div class="help" style="margin-top:8px;">“Add/Update” only changes the draft; nothing is applied until you press “Save changes”. “Test” runs the command on this PC without saving.</div>
           </form>
 
           <div id="test-result" class="hidden">
@@ -231,12 +231,12 @@
         </div>
 
         <div class="card">
-          <h2>Vista previa en el móvil</h2>
+          <h2>Phone preview</h2>
           <div class="preview-row">
             <div class="preview-wrap">
               <button class="deck-btn" type="button" tabindex="-1" aria-hidden="true">
-                <span class="deck-btn-label" id="pv-label">Etiqueta</span>
-                <small id="pv-sub">Toca para ejecutar</small>
+                <span class="deck-btn-label" id="pv-label">Label</span>
+                <small id="pv-sub">Tap to run</small>
               </button>
             </div>
             <div class="muted" id="pv-group"></div>
@@ -253,17 +253,17 @@
     const ID_RE = /^[a-z0-9_-]{1,64}$/;
     const WPCTL = '@DEFAULT_AUDIO_SINK@';
     const TEMPLATES = [
-      { key: 'uptime', label: 'Uptime', id: 'uptime', program: 'uptime', args: [], timeout_secs: 5, confirm: false, group: 'Sistema' },
-      { key: 'disk', label: 'Espacio en disco', id: 'disk-usage', program: 'df', args: ['-h'], timeout_secs: 10, confirm: false, group: 'Sistema' },
-      { key: 'lock', label: 'Bloquear sesión', id: 'lock-session', program: 'loginctl', args: ['lock-session'], timeout_secs: 10, confirm: true, group: 'Sistema' },
-      { key: 'suspend', label: 'Suspender', id: 'suspend', program: 'systemctl', args: ['suspend'], timeout_secs: 15, confirm: true, group: 'Sistema' },
-      { key: 'vol30', label: 'Volumen 30%', id: 'volume-30', program: 'wpctl', args: ['set-volume', WPCTL, '0.3'], timeout_secs: 5, confirm: false, group: 'Audio' },
-      { key: 'vol50', label: 'Volumen 50%', id: 'volume-50', program: 'wpctl', args: ['set-volume', WPCTL, '0.5'], timeout_secs: 5, confirm: false, group: 'Audio' },
-      { key: 'vol80', label: 'Volumen 80%', id: 'volume-80', program: 'wpctl', args: ['set-volume', WPCTL, '0.8'], timeout_secs: 5, confirm: false, group: 'Audio' },
-      { key: 'mute', label: 'Silenciar/activar audio', id: 'mute-toggle', program: 'wpctl', args: ['set-mute', WPCTL, 'toggle'], timeout_secs: 5, confirm: false, group: 'Audio' },
-      { key: 'bright', label: 'Brillo +10%', id: 'brightness-up', program: 'brightnessctl', args: ['set', '+10%'], timeout_secs: 5, confirm: false, group: 'Pantalla' },
-      { key: 'power', label: 'Perfil de energía: rendimiento', id: 'power-performance', program: 'powerprofilesctl', args: ['set', 'performance'], timeout_secs: 10, confirm: false, group: 'Sistema' },
-      { key: 'gpu', label: 'Estado GPU', id: 'gpu-status', program: 'nvidia-smi', args: ['--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total', '--format=csv,noheader'], timeout_secs: 10, confirm: false, group: 'Sistema' },
+      { key: 'uptime', label: 'Uptime', id: 'uptime', program: 'uptime', args: [], timeout_secs: 5, confirm: false, group: 'System' },
+      { key: 'disk', label: 'Disk space', id: 'disk-usage', program: 'df', args: ['-h'], timeout_secs: 10, confirm: false, group: 'System' },
+      { key: 'lock', label: 'Lock session', id: 'lock-session', program: 'loginctl', args: ['lock-session'], timeout_secs: 10, confirm: true, group: 'System' },
+      { key: 'suspend', label: 'Suspend', id: 'suspend', program: 'systemctl', args: ['suspend'], timeout_secs: 15, confirm: true, group: 'System' },
+      { key: 'vol30', label: 'Volume 30%', id: 'volume-30', program: 'wpctl', args: ['set-volume', WPCTL, '0.3'], timeout_secs: 5, confirm: false, group: 'Audio' },
+      { key: 'vol50', label: 'Volume 50%', id: 'volume-50', program: 'wpctl', args: ['set-volume', WPCTL, '0.5'], timeout_secs: 5, confirm: false, group: 'Audio' },
+      { key: 'vol80', label: 'Volume 80%', id: 'volume-80', program: 'wpctl', args: ['set-volume', WPCTL, '0.8'], timeout_secs: 5, confirm: false, group: 'Audio' },
+      { key: 'mute', label: 'Mute/unmute audio', id: 'mute-toggle', program: 'wpctl', args: ['set-mute', WPCTL, 'toggle'], timeout_secs: 5, confirm: false, group: 'Audio' },
+      { key: 'bright', label: 'Brightness +10%', id: 'brightness-up', program: 'brightnessctl', args: ['set', '+10%'], timeout_secs: 5, confirm: false, group: 'Display' },
+      { key: 'power', label: 'Power profile: performance', id: 'power-performance', program: 'powerprofilesctl', args: ['set', 'performance'], timeout_secs: 10, confirm: false, group: 'System' },
+      { key: 'gpu', label: 'GPU status', id: 'gpu-status', program: 'nvidia-smi', args: ['--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total', '--format=csv,noheader'], timeout_secs: 10, confirm: false, group: 'System' },
     ];
 
     const $ = (id) => document.getElementById(id);
@@ -279,9 +279,9 @@
       pvLabel: $('pv-label'), pvSub: $('pv-sub'), pvGroup: $('pv-group'),
     };
 
-    let actions = [];          // borrador de trabajo
-    let baseline = '[]';       // JSON de lo último cargado/guardado
-    let editing = -1;          // índice en edición, -1 = nuevo
+    let actions = [];          // working draft
+    let baseline = '[]';       // JSON of the last loaded/saved state
+    let editing = -1;          // index being edited, -1 = new
     let sessionExpired = false;
     let busy = false;
     let toastTimer = 0;
@@ -329,7 +329,7 @@
 
     function markExpired() {
       sessionExpired = true;
-      showMsg(el.gmsg, 'err', 'Sesión expirada: vuelve a ejecutar `koudai admin`');
+      showMsg(el.gmsg, 'err', 'Session expired: run `koudai admin` again');
       updateControls();
     }
 
@@ -341,7 +341,7 @@
       if (!actions.length) {
         const e = document.createElement('div');
         e.className = 'empty';
-        e.textContent = 'No hay botones. Crea uno con «+ Nuevo botón» o elige una plantilla.';
+        e.textContent = 'No buttons yet. Create one with “+ New button” or pick a template.';
         el.list.appendChild(e);
       }
       const order = [];
@@ -349,7 +349,7 @@
       order.forEach((g) => {
         const t = document.createElement('div');
         t.className = 'group-title';
-        t.textContent = g || 'Sin grupo';
+        t.textContent = g || 'No group';
         el.list.appendChild(t);
         actions.forEach((a, i) => {
           if (groupName(a) !== g) return;
@@ -377,10 +377,10 @@
       main.className = 'item-main';
       const l = document.createElement('div');
       l.className = 'item-label';
-      l.textContent = a.label || '(sin etiqueta)';
+      l.textContent = a.label || '(no label)';
       if (a.confirm) {
         const tg = document.createElement('span');
-        tg.className = 'tag'; tg.textContent = 'confirma';
+        tg.className = 'tag'; tg.textContent = 'confirm';
         l.appendChild(tg);
       }
       const s = document.createElement('div');
@@ -393,13 +393,13 @@
       acts.className = 'item-actions';
       const g = groupName(a);
       const prev = findNeighbor(i, g, -1), next = findNeighbor(i, g, 1);
-      const up = iconBtn('↑', 'Subir', () => move(i, prev));
-      const dn = iconBtn('↓', 'Bajar', () => move(i, next));
+      const up = iconBtn('↑', 'Move up', () => move(i, prev));
+      const dn = iconBtn('↓', 'Move down', () => move(i, next));
       up.disabled = prev < 0; dn.disabled = next < 0;
       acts.append(
         up, dn,
-        iconBtn('Editar', 'Editar ' + a.label, () => startEdit(i)),
-        iconBtn('Borrar', 'Borrar ' + a.label, () => remove(i), 'ghost danger')
+        iconBtn('Edit', 'Edit ' + a.label, () => startEdit(i)),
+        iconBtn('Delete', 'Delete ' + a.label, () => remove(i), 'ghost danger')
       );
       row.append(main, acts);
       return row;
@@ -421,7 +421,7 @@
 
     function remove(i) {
       const a = actions[i];
-      if (!window.confirm('¿Borrar el botón «' + a.label + '» del borrador?')) return;
+      if (!window.confirm('Delete the button “' + a.label + '” from the draft?')) return;
       actions.splice(i, 1);
       if (editing === i) resetForm();
       else if (editing > i) editing--;
@@ -463,8 +463,8 @@
       editing = -1;
       el.tpl.value = '';
       fillForm({ id: '', label: '', program: '', args: [], timeout_secs: 10, confirm: false, group: null });
-      el.title.textContent = 'Nuevo botón';
-      el.btnApply.textContent = 'Añadir a la lista';
+      el.title.textContent = 'New button';
+      el.btnApply.textContent = 'Add to list';
       el.btnCancel.classList.add('hidden');
       el.tResult.classList.add('hidden');
     }
@@ -473,8 +473,8 @@
       editing = i;
       el.tpl.value = '';
       fillForm(actions[i]);
-      el.title.textContent = 'Editar botón';
-      el.btnApply.textContent = 'Actualizar botón';
+      el.title.textContent = 'Edit button';
+      el.btnApply.textContent = 'Update button';
       el.btnCancel.classList.remove('hidden');
       el.tResult.classList.add('hidden');
       refresh();
@@ -482,19 +482,19 @@
     }
 
     function validate(a) {
-      if (!a.label) return 'La etiqueta no puede estar vacía.';
-      if (!ID_RE.test(a.id)) return 'ID inválido: usa solo a-z, 0-9, «_» y «-», de 1 a 64 caracteres.';
-      if (!a.program) return 'El programa no puede estar vacío.';
-      if (!Number.isInteger(a.timeout_secs) || a.timeout_secs < 1 || a.timeout_secs > 300) return 'El tiempo límite debe ser un entero entre 1 y 300.';
-      if (actions.some((x, i) => x.id === a.id && i !== editing)) return 'Ya existe un botón con el ID «' + a.id + '».';
+      if (!a.label) return 'The label cannot be empty.';
+      if (!ID_RE.test(a.id)) return 'Invalid ID: use only a-z, 0-9, “_” and “-”, 1 to 64 characters.';
+      if (!a.program) return 'The program cannot be empty.';
+      if (!Number.isInteger(a.timeout_secs) || a.timeout_secs < 1 || a.timeout_secs > 300) return 'The timeout must be an integer between 1 and 300.';
+      if (actions.some((x, i) => x.id === a.id && i !== editing)) return 'A button with the ID “' + a.id + '” already exists.';
       return null;
     }
 
     function updatePreview() {
       const a = readForm();
-      el.pvLabel.textContent = a.label || 'Etiqueta';
-      el.pvSub.textContent = a.confirm ? 'Requiere confirmación' : 'Toca para ejecutar';
-      el.pvGroup.textContent = a.group ? 'Grupo: ' + a.group : 'Sin grupo';
+      el.pvLabel.textContent = a.label || 'Label';
+      el.pvSub.textContent = a.confirm ? 'Requires confirmation' : 'Tap to run';
+      el.pvGroup.textContent = a.group ? 'Group: ' + a.group : 'No group';
     }
 
     el.form.addEventListener('submit', (ev) => {
@@ -515,41 +515,41 @@
       o.value = t.key; o.textContent = t.label;
       el.tpl.appendChild(o);
     });
-    el.tpl.insertBefore(Object.assign(document.createElement('option'), { value: '', textContent: '— Elegir plantilla —' }), el.tpl.firstChild);
+    el.tpl.insertBefore(Object.assign(document.createElement('option'), { value: '', textContent: '— Pick a template —' }), el.tpl.firstChild);
     el.tpl.value = '';
     el.tpl.addEventListener('change', () => {
       const t = TEMPLATES.find((x) => x.key === el.tpl.value);
       if (!t) return;
       const a = normalize(t);
-      // Evita colisión de ID al repetir una plantilla.
+      // Avoid an ID collision when a template is used twice.
       let id = a.id, n = 2;
       while (actions.some((x, i) => x.id === id && i !== editing)) id = (a.id + '-' + n++).slice(0, 64);
       a.id = id;
       fillForm(a);
     });
 
-    // ---- Probar ----
+    // ---- Test ----
     el.btnTest.addEventListener('click', async () => {
       const a = readForm();
       const err = validate(a);
       if (err) { showMsg(el.fmsg, 'err', err); return; }
       busy = true; updateControls();
-      el.btnTest.textContent = 'Ejecutando…';
+      el.btnTest.textContent = 'Running…';
       const r = await api('POST', '/api/admin/test', a);
-      busy = false; el.btnTest.textContent = 'Probar'; updateControls();
+      busy = false; el.btnTest.textContent = 'Test'; updateControls();
       if (r.status === 401) return;
       el.tResult.classList.remove('hidden');
       if (r.status === 200 && r.data) {
         const ok = !!r.data.ok;
-        showMsg(el.tStatus, ok ? 'ok' : 'err', (ok ? 'OK' : 'Falló') + ' · ' + Number(r.data.duration_ms || 0) + ' ms');
-        el.tOut.textContent = String(r.data.output ?? '') || '(sin salida)';
+        showMsg(el.tStatus, ok ? 'ok' : 'err', (ok ? 'OK' : 'Failed') + ' · ' + Number(r.data.duration_ms || 0) + ' ms');
+        el.tOut.textContent = String(r.data.output ?? '') || '(no output)';
       } else {
-        showMsg(el.tStatus, 'err', r.netError ? 'No se pudo contactar con el servidor.' : ((r.data && r.data.error) || 'Error ' + r.status));
+        showMsg(el.tStatus, 'err', r.netError ? 'Could not reach the server.' : ((r.data && r.data.error) || 'Error ' + r.status));
         el.tOut.textContent = '';
       }
     });
 
-    // ---- Guardar ----
+    // ---- Save ----
     el.btnSave.addEventListener('click', async () => {
       busy = true; updateControls();
       hideMsg(el.gmsg);
@@ -557,11 +557,11 @@
       busy = false;
       if (r.status === 204 || r.status === 200) {
         baseline = snapshot();
-        toast('ok', 'Aplicado: el servidor recarga solo en ~2 s');
+        toast('ok', 'Applied: the server reloads on its own in ~2 s');
       } else if (r.status === 401) {
-        /* markExpired ya mostró el aviso */
+        /* markExpired already showed the notice */
       } else {
-        const m = r.netError ? 'No se pudo contactar con el servidor.' : ((r.data && r.data.error) || 'Error ' + r.status);
+        const m = r.netError ? 'Could not reach the server.' : ((r.data && r.data.error) || 'Error ' + r.status);
         showMsg(el.gmsg, 'err', m);
         showMsg(el.fmsg, 'err', m);
       }
@@ -569,7 +569,7 @@
     });
 
     el.btnRevert.addEventListener('click', () => {
-      if (!window.confirm('¿Descartar todos los cambios sin guardar?')) return;
+      if (!window.confirm('Discard all unsaved changes?')) return;
       actions = JSON.parse(baseline);
       resetForm(); hideMsg(el.gmsg); refresh();
     });
@@ -578,7 +578,7 @@
       if (isDirty()) { ev.preventDefault(); ev.returnValue = ''; }
     });
 
-    // ---- Carga ----
+    // ---- Load ----
     async function load() {
       const r = await api('GET', '/api/admin/actions');
       if (r.status === 200 && Array.isArray(r.data)) {
@@ -586,7 +586,7 @@
         baseline = snapshot();
         hideMsg(el.gmsg);
       } else if (r.status !== 401) {
-        showMsg(el.gmsg, 'err', r.netError ? 'No se pudo contactar con el servidor.' : 'No se pudo cargar la lista (error ' + r.status + ').');
+        showMsg(el.gmsg, 'err', r.netError ? 'Could not reach the server.' : 'Could not load the list (error ' + r.status + ').');
       }
       resetForm();
       refresh();
