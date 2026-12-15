@@ -5,7 +5,7 @@ pub mod config;
 pub mod files;
 pub mod system;
 
-use crate::auth::{AuthState, peer_key, verify_same_origin};
+use crate::auth::{AuthState, is_proxied_https, peer_key, verify_same_origin};
 use crate::clipboard::ClipboardBridge;
 use crate::config::Config;
 use axum::body::Body;
@@ -163,7 +163,9 @@ async fn get_pair_redirect(
     state
         .auth
         .redeem_pair_code(&q.code, peer_key(peer.ip().to_canonical(), &headers))?;
-    let cookie = state.auth.build_session_cookie(&headers)?;
+    let cookie = state
+        .auth
+        .build_session_cookie(peer.ip().to_canonical(), &headers)?;
     let mut resp = Redirect::to("/").into_response();
     resp.headers_mut().insert(header::SET_COOKIE, cookie);
     resp.headers_mut()
@@ -185,7 +187,9 @@ async fn post_pair_json(
     state
         .auth
         .redeem_pair_code(&body.code, peer_key(peer.ip().to_canonical(), &headers))?;
-    let cookie = state.auth.build_session_cookie(&headers)?;
+    let cookie = state
+        .auth
+        .build_session_cookie(peer.ip().to_canonical(), &headers)?;
     let mut resp = StatusCode::NO_CONTENT.into_response();
     resp.headers_mut().insert(header::SET_COOKIE, cookie);
     Ok(resp)
@@ -201,6 +205,7 @@ async fn post_logout(headers: HeaderMap) -> Result<Response, StatusCode> {
 
 async fn post_pair_new(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Result<Json<PairCodeResp>, StatusCode> {
     let code = state
@@ -212,13 +217,18 @@ async fn post_pair_new(
         .and_then(|v| v.to_str().ok())
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .unwrap_or_else(|| format!("{}:{}", state.config.bind, state.config.port));
-    let scheme = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| s.eq_ignore_ascii_case("https"))
-        .map(|_| "https")
-        .unwrap_or("http");
+        .unwrap_or_else(|| {
+            // SocketAddr's Display brackets IPv6, unlike formatting bind/port by hand.
+            state.config.socket_addr().map_or_else(
+                |_| format!("{}:{}", state.config.bind, state.config.port),
+                |a| a.to_string(),
+            )
+        });
+    let scheme = if is_proxied_https(peer.ip().to_canonical(), &headers) {
+        "https"
+    } else {
+        "http"
+    };
     let url = format!("{scheme}://{host}/pair?code={code}");
     let qr_svg = qrcode::QrCode::new(url.as_bytes())
         .map(|qr| {

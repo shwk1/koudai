@@ -62,6 +62,18 @@ pub fn peer_key(peer: IpAddr, headers: &HeaderMap) -> PeerKey {
     PeerKey::Ip(peer)
 }
 
+/// True when a local reverse proxy (`tailscale serve`) says the client used HTTPS. Like
+/// `peer_key`, the header is only trusted from loopback: a LAN client sending
+/// `X-Forwarded-Proto: https` over plain HTTP must not get a `Secure` cookie the browser
+/// would then refuse to store, nor `https://` pairing URLs.
+pub fn is_proxied_https(peer: IpAddr, headers: &HeaderMap) -> bool {
+    peer.is_loopback()
+        && headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
+}
+
 struct PairTicket {
     code: String,
     expires_at: Option<Instant>,
@@ -257,13 +269,16 @@ impl AuthState {
         Err(StatusCode::UNAUTHORIZED)
     }
 
-    pub fn build_session_cookie(&self, headers: &HeaderMap) -> Result<HeaderValue, StatusCode> {
-        let is_https = headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|p| p.eq_ignore_ascii_case("https"));
-
-        let secure_attr = if is_https { "; Secure" } else { "" };
+    pub fn build_session_cookie(
+        &self,
+        peer: IpAddr,
+        headers: &HeaderMap,
+    ) -> Result<HeaderValue, StatusCode> {
+        let secure_attr = if is_proxied_https(peer, headers) {
+            "; Secure"
+        } else {
+            ""
+        };
         let val = format!(
             "{COOKIE_NAME}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000{secure_attr}",
             self.session_token
@@ -368,6 +383,20 @@ mod tests {
     use super::*;
 
     const PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10));
+
+    #[test]
+    fn forwarded_proto_is_trusted_only_from_loopback() {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-proto", HeaderValue::from_static("HTTPS"));
+        let lo = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+        assert!(is_proxied_https(lo, &h));
+        assert!(!is_proxied_https(PEER, &h));
+        let auth = AuthState::for_test("tok123", "ABCD-2345");
+        let secure = |p| auth.build_session_cookie(p, &h).unwrap();
+        assert!(secure(lo).to_str().unwrap().ends_with("; Secure"));
+        assert!(!secure(PEER).to_str().unwrap().contains("Secure"));
+        assert!(!is_proxied_https(lo, &HeaderMap::new()));
+    }
 
     #[test]
     fn pairing_is_single_use_and_rate_limited() {

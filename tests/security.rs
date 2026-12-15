@@ -270,6 +270,33 @@ async fn lockout_is_per_tailscale_user_behind_a_loopback_proxy() {
 }
 
 #[tokio::test]
+async fn forwarded_proto_https_from_loopback_proxy_yields_https_url() {
+    // The harness connects from 127.0.0.1, i.e. like `tailscale serve` would.
+    let h = harness(1).await;
+    let url_of = |body: &[u8]| {
+        let s = String::from_utf8_lossy(body).into_owned();
+        s.split("\"url\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let (_, _, plain) = h.auth("POST", "/api/pair/new", &[], &[]).await;
+    assert!(url_of(&plain).starts_with("http://"));
+    let (_, _, tls) = h
+        .auth(
+            "POST",
+            "/api/pair/new",
+            &[("X-Forwarded-Proto", "https")],
+            &[],
+        )
+        .await;
+    assert!(url_of(&tls).starts_with("https://"));
+}
+
+#[tokio::test]
 async fn mutations_with_foreign_origin_or_cross_site_are_forbidden() {
     let h = harness(1).await;
     std::fs::write(h.shared.join("keep.txt"), "x").unwrap();
