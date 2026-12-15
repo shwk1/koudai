@@ -436,6 +436,20 @@
       return res;
     }
 
+    // User-facing failures: a network error or non-OK response becomes a toast instead of a
+    // silent unhandled rejection. 'Unauthorized' is already shown by api() (lock screen).
+    function reportError(err) {
+      if (err && err.message === 'Unauthorized') return;
+      toast(err instanceof TypeError ? 'PC unreachable' : 'Request failed (' + ((err && err.message) || 'error') + ')');
+    }
+    function guarded(fn) {
+      return async (...args) => { try { await fn(...args); } catch (err) { reportError(err); } };
+    }
+    function mustBeOk(res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res;
+    }
+
     function showLocked() {
       stopStatusPolling();
       $('clip-text').value = '';
@@ -522,9 +536,8 @@
       copyText(lastPairCopyValue, lastPairCopyValue.startsWith('http') ? 'Pairing link copied' : 'Pairing code copied');
     });
 
-    $('btn-pair-new').addEventListener('click', async () => {
-      const res = await api('/api/pair/new', { method: 'POST' });
-      if (!res.ok) return;
+    $('btn-pair-new').addEventListener('click', guarded(async () => {
+      const res = mustBeOk(await api('/api/pair/new', { method: 'POST' }));
       const data = await res.json();
       $('new-pair-code').textContent = data.code || '';
       lastPairCopyValue = data.url || data.code || '';
@@ -545,7 +558,7 @@
         qrWrap.classList.add('hidden');
       }
       $('pair-banner').classList.remove('hidden');
-    });
+    }));
 
     $('btn-copy-output').addEventListener('click', () => {
       copyText($('deck-output').textContent, 'Output copied');
@@ -764,10 +777,11 @@
         del.addEventListener('click', () => {
           armInlineConfirm(
             del,
-            async () => {
-              const r = await api('/api/files/' + encodeURIComponent(f.name), { method: 'DELETE' });
-              if (r.ok) { toast('Deleted'); loadFiles(); }
-            },
+            guarded(async () => {
+              mustBeOk(await api('/api/files/' + encodeURIComponent(f.name), { method: 'DELETE' }));
+              toast('Deleted');
+              loadFiles();
+            }),
             () => { del.textContent = 'Confirm?'; },
             () => { del.textContent = 'Del'; }
           );
@@ -780,9 +794,11 @@
     }
 
     async function loadFiles() {
-      const res = await api('/api/files');
-      cachedFiles = await res.json();
-      renderFiles();
+      try {
+        const res = mustBeOk(await api('/api/files'));
+        cachedFiles = await res.json();
+        renderFiles();
+      } catch (err) { reportError(err); }
     }
 
     $('file-filter').addEventListener('input', renderFiles);
@@ -865,31 +881,32 @@
       xhr.send(fd);
     });
 
+    // Returns whether the clipboard was pulled; failures are reported here.
     async function pullClip() {
-      const res = await api('/api/clipboard');
-      const data = await res.json();
-      $('clip-text').value = data.text || '';
-      $('clip-backend').textContent = data.backend || '';
+      try {
+        const res = mustBeOk(await api('/api/clipboard'));
+        const data = await res.json();
+        $('clip-text').value = data.text || '';
+        $('clip-backend').textContent = data.backend || '';
+        return true;
+      } catch (err) { reportError(err); return false; }
     }
 
     $('btn-clip-pull').addEventListener('click', async () => {
-      await pullClip();
-      toast('Pulled from PC');
+      if (await pullClip()) toast('Pulled from PC');
     });
 
-    $('btn-clip-push').addEventListener('click', async () => {
+    $('btn-clip-push').addEventListener('click', guarded(async () => {
       const text = $('clip-text').value;
-      const res = await api('/api/clipboard', {
+      const res = mustBeOk(await api('/api/clipboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        $('clip-backend').textContent = data.backend || '';
-        toast('Sent to PC clipboard');
-      }
-    });
+      }));
+      const data = await res.json();
+      $('clip-backend').textContent = data.backend || '';
+      toast('Sent to PC clipboard');
+    }));
 
     $('btn-clip-copy').addEventListener('click', () => {
       copyText($('clip-text').value, 'Copied on phone');
