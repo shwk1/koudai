@@ -1,0 +1,16 @@
+[Unit]
+Description=Pocket Deck — mobile <-> Linux companion server
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust to the path where you installed pocket-deck (e.g. %h/.cargo/bin/pocket-deck or /run/current-system/sw/bin/pocket-deck)
+ExecStart=%h/.local/bin/pocket-deck
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

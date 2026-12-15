@@ -1,0 +1,57 @@
+# pocket-deck example configuration
+# Copy to ~/.config/pocket-deck/config.toml (or run `pocket-deck --init-config`).
+
+bind = "0.0.0.0"
+port = 9876
+shared_dir = "~/PocketDeck"
+max_upload_mb = 200
+
+# Actions run directly via Command::new(program).args(args) — never through a shell.
+# Each action is strictly allowlisted by its `id`.
+
+[[actions]]
+id = "uptime"
+label = "System Uptime"
+group = "System"
+program = "uptime"
+args = []
+timeout_secs = 5
+confirm = false
+
+[[actions]]
+id = "disk"
+label = "Disk Free"
+group = "System"
+program = "df"
+args = ["-h", "--output=target,pcent,avail"]
+timeout_secs = 5
+confirm = false
+
+[[actions]]
+id = "memory"
+label = "Memory Usage"
+group = "System"
+program = "free"
+args = ["-h"]
+timeout_secs = 5
+confirm = false
+
+# Optional: GPU status (requires nvidia-smi)
+# [[actions]]
+# id = "gpu"
+# label = "GPU Status"
+# group = "Hardware"
+# program = "nvidia-smi"
+# args = ["--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader"]
+# timeout_secs = 5
+# confirm = false
+
+# Optional: lock screen (example with confirmation prompt)
+# [[actions]]
+# id = "lock-session"
+# label = "Lock Session"
+# group = "Session"
+# program = "loginctl"
+# args = ["lock-session"]
+# timeout_secs = 5
+# confirm = true
