@@ -129,7 +129,10 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
 
 /// Read a child pipe to EOF keeping at most `cap` bytes; the rest is drained and dropped so
 /// the child never blocks on a full pipe. Returns the kept bytes and whether any were dropped.
-async fn read_capped<R: AsyncRead + Unpin>(pipe: Option<R>, cap: usize) -> (Vec<u8>, bool) {
+pub(crate) async fn read_capped<R: AsyncRead + Unpin>(
+    pipe: Option<R>,
+    cap: usize,
+) -> (Vec<u8>, bool) {
     let Some(mut pipe) = pipe else {
         return (Vec::new(), false);
     };
@@ -194,7 +197,17 @@ async fn forward_lines<R: AsyncRead + Unpin>(pipe: R, tx: mpsc::Sender<String>) 
     }
 }
 
+const SSE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+
 pub fn spawn_allowlisted_stream(actions: &[ActionConfig], id: &str) -> Option<DuplexStream> {
+    spawn_allowlisted_stream_with_heartbeat(actions, id, SSE_HEARTBEAT_INTERVAL)
+}
+
+fn spawn_allowlisted_stream_with_heartbeat(
+    actions: &[ActionConfig],
+    id: &str,
+    heartbeat_interval: Duration,
+) -> Option<DuplexStream> {
     let action = actions.iter().find(|a| a.id == id)?.clone();
     let (mut writer, reader) = tokio::io::duplex(8192);
 
@@ -249,6 +262,9 @@ pub fn spawn_allowlisted_stream(actions: &[ActionConfig], id: &str) -> Option<Du
         let mut total_bytes = 0usize;
         let mut truncated = false;
         let mut timed_out = false;
+        let mut heartbeat = tokio::time::interval(heartbeat_interval);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        heartbeat.tick().await; // consume immediate first tick
 
         loop {
             tokio::select! {
@@ -258,6 +274,13 @@ pub fn spawn_allowlisted_stream(actions: &[ActionConfig], id: &str) -> Option<Du
                     let msg = format!("timed out after {}s", timeout.as_secs());
                     let _ = write_sse(&mut writer, "line", &serde_json::to_string(&msg).unwrap_or_default()).await;
                     break;
+                }
+                _ = heartbeat.tick() => {
+                    if writer.write_all(b":\n\n").await.is_err() {
+                        let _ = child.start_kill();
+                        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+                        return;
+                    }
                 }
                 maybe_line = rx.recv() => {
                     let Some(line) = maybe_line else {
@@ -274,6 +297,7 @@ pub fn spawn_allowlisted_stream(actions: &[ActionConfig], id: &str) -> Option<Du
                     }
                     if !write_sse(&mut writer, "line", &serde_json::to_string(&line).unwrap_or_default()).await {
                         let _ = child.start_kill();
+                        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                         return;
                     }
                 }
@@ -526,5 +550,66 @@ mod tests {
         let mut body = String::new();
         reader.read_to_string(&mut body).await.unwrap();
         assert!(body.contains("\"ok\":false"), "{body}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stream_kills_silent_child_after_client_disconnect() {
+        let pid_file =
+            std::env::temp_dir().join(format!("koudai-test-heartbeat-{}.pid", std::process::id()));
+        let _ = std::fs::remove_file(&pid_file);
+        let actions = vec![ActionConfig {
+            id: "silent".into(),
+            label: "Silent".into(),
+            program: "sh".into(),
+            args: vec![
+                "-c".into(),
+                format!("echo $$ > {}; exec sleep 30", pid_file.display()),
+            ],
+            timeout_secs: 30,
+            confirm: false,
+            group: None,
+        }];
+
+        let reader =
+            spawn_allowlisted_stream_with_heartbeat(&actions, "silent", Duration::from_millis(50))
+                .unwrap();
+
+        // Wait until the child has written its PID.
+        let mut pid = None;
+        for _ in 0..40 {
+            if let Ok(raw) = std::fs::read_to_string(&pid_file)
+                && let Ok(p) = raw.trim().parse::<i32>()
+            {
+                pid = Some(p);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let pid = pid.expect("child should write its PID");
+        let _ = std::fs::remove_file(&pid_file);
+
+        // Simulate client disconnect by dropping the SSE reader.
+        drop(reader);
+
+        // Heartbeat write fails within ~50ms and kills the child well before the 30s timeout.
+        let mut exited = false;
+        for _ in 0..40 {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !alive {
+                exited = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(
+            exited,
+            "silent child (pid {pid}) should be killed after disconnect"
+        );
     }
 }

@@ -72,26 +72,36 @@ impl ClipboardBridge {
 
     pub async fn get(&self) -> (String, &'static str) {
         if let Some((prog, args)) = self.backend.read_cmd()
-            && let Ok(Ok(out)) = tokio::time::timeout(
-                Duration::from_secs(2),
-                Command::new(prog)
-                    .args(args)
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::null())
-                    .kill_on_drop(true)
-                    .output(),
-            )
-            .await
-            && out.status.success()
+            && let Ok(mut child) = Command::new(prog)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
         {
-            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-            if text.len() > MAX_CLIPBOARD_BYTES {
-                truncate_utf8(&mut text, MAX_CLIPBOARD_BYTES);
+            let stdout = child.stdout.take();
+            let res = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(
+                    crate::actions::read_capped(stdout, MAX_CLIPBOARD_BYTES),
+                    child.wait()
+                )
+            })
+            .await;
+
+            if let Ok(((bytes, _), Ok(status))) = res
+                && status.success()
+            {
+                let mut text = String::from_utf8_lossy(&bytes).into_owned();
+                if text.len() > MAX_CLIPBOARD_BYTES {
+                    truncate_utf8(&mut text, MAX_CLIPBOARD_BYTES);
+                }
+                if let Ok(mut guard) = self.cache.lock() {
+                    *guard = text.clone();
+                }
+                return (text, self.backend.label());
             }
-            if let Ok(mut guard) = self.cache.lock() {
-                *guard = text.clone();
-            }
-            return (text, self.backend.label());
+            let _ = child.start_kill();
         }
 
         let fallback = self.cache.lock().map(|g| g.clone()).unwrap_or_default();
