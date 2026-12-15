@@ -200,7 +200,7 @@ OPTIONS:
   --bind <IP>       Override bind IP (e.g. 127.0.0.1, 192.168.1.10, or Tailscale IP)
   --port <PORT>     Override port (default: 9876)
   --ephemeral       Keep session token only in RAM (re-pair on every restart)
-  --rotate-token    Invalidate previously paired devices and generate a new token
+  --rotate-token    Invalidate previously paired devices, write a new token, and exit
   --init-config     Write default config.toml (if missing) and exit
   -h, --help        Show this help
 ```

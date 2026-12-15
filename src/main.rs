@@ -87,7 +87,7 @@ OPTIONS:
   --bind <IP>       Override bind IP (e.g. 127.0.0.1, 192.168.1.10, or Tailscale IP)
   --port <PORT>     Override port (default: 9876)
   --ephemeral       Keep session token only in RAM (re-pair on every restart)
-  --rotate-token    Invalidate previously paired devices and generate a new token
+  --rotate-token    Invalidate previously paired devices, write a new token, and exit
   --init-config     Write default config.toml (if missing) and exit
   -V, --version     Print version and exit
   -h, --help        Show this help",
@@ -110,6 +110,26 @@ async fn main() {
         match config::write_default_config(&cli.config_path, &Config::default()) {
             Ok(()) => {
                 println!("wrote {}", cli.config_path.display());
+                return;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                process::exit(1);
+            }
+        }
+    }
+
+    if cli.rotate_token {
+        let state_dir = config::default_state_dir();
+        match AuthState::load_or_init(&state_dir, false, true) {
+            Ok(_) => {
+                println!(
+                    "rotated session token at {}",
+                    state_dir.join("session.token").display()
+                );
+                println!(
+                    "restart koudai to invalidate active sessions (e.g. systemctl --user restart koudai)"
+                );
                 return;
             }
             Err(e) => {
@@ -206,7 +226,7 @@ async fn main() {
     };
 
     let state_dir = config::default_state_dir();
-    let auth = match AuthState::load_or_init(&state_dir, cli.ephemeral, cli.rotate_token) {
+    let auth = match AuthState::load_or_init(&state_dir, cli.ephemeral, false) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("error: {e}");
@@ -330,8 +350,34 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
         .parse()
         .map_err(|e| format!("invalid address {connect_ip}:{}: {e}", cfg.port))?;
 
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
-        .map_err(|e| format!("cannot connect to running koudai at {addr}: {e}"))?;
+    // Brief retry handles `systemctl --user restart koudai && koudai pair` before bind completes.
+    let mut stream = {
+        let mut last_err = None;
+        let mut connected = None;
+        for attempt in 0..5 {
+            match TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
+                Ok(s) => {
+                    connected = Some(s);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused && attempt < 4 => {
+                    last_err = Some(e);
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    break;
+                }
+            }
+        }
+        match connected {
+            Some(s) => s,
+            None => {
+                let e = last_err.expect("at least one connect attempt");
+                return Err(format!("cannot connect to running koudai at {addr}: {e}"));
+            }
+        }
+    };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
 
     let req = format!(
