@@ -9,13 +9,14 @@ use crate::auth::{AuthState, verify_same_origin};
 use crate::clipboard::ClipboardBridge;
 use crate::config::Config;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -154,10 +155,13 @@ async fn serve_sw() -> impl IntoResponse {
 
 async fn get_pair_redirect(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Query(q): Query<PairQuery>,
 ) -> Result<Response, StatusCode> {
-    state.auth.redeem_pair_code(&q.code)?;
+    state
+        .auth
+        .redeem_pair_code(&q.code, peer.ip().to_canonical())?;
     let cookie = state.auth.build_session_cookie(&headers)?;
     let mut resp = Redirect::to("/").into_response();
     resp.headers_mut().insert(header::SET_COOKIE, cookie);
@@ -168,11 +172,14 @@ async fn get_pair_redirect(
 
 async fn post_pair_json(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<PairBody>,
 ) -> Result<Response, StatusCode> {
     verify_same_origin(&headers)?;
-    state.auth.redeem_pair_code(&body.code)?;
+    state
+        .auth
+        .redeem_pair_code(&body.code, peer.ip().to_canonical())?;
     let cookie = state.auth.build_session_cookie(&headers)?;
     let mut resp = StatusCode::NO_CONTENT.into_response();
     resp.headers_mut().insert(header::SET_COOKIE, cookie);
