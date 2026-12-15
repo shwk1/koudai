@@ -12,208 +12,381 @@
   <title>Pocket Deck</title>
   <style>
     :root {
-      --bg: #0e1116; --card: #161b22; --border: #2b313a;
-      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
-      --ok: #3fb950; --err: #f85149; --warn: #d29922;
+      color-scheme: dark;
+      --bg: #0e1116;
+      --surface: #131820;
+      --card: #161b22;
+      --card-hover: #1c222b;
+      --border: #2d3540;
+      --border-strong: #3d4756;
+      --text: #edf2f7;
+      --muted: #9aa4b0;
+      --accent: #58a6ff;
+      --accent-soft: rgba(88, 166, 255, .14);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, .14);
+      --err: #f85149;
+      --err-soft: rgba(248, 81, 73, .14);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, .16);
+      --radius: 12px;
+      --radius-sm: 9px;
+      --ease: cubic-bezier(.22, 1, .36, 1);
     }
+
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    ::selection { background: rgba(88, 166, 255, .28); color: var(--text); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
     body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg); color: var(--text);
-      padding: 0 calc(14px + env(safe-area-inset-right)) calc(76px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      caret-color: var(--accent);
+      padding: 0 calc(14px + env(safe-area-inset-right)) calc(84px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
     }
+
+    .app-shell { max-width: 720px; margin: 0 auto; }
+
     header {
-      position: sticky; top: 0; z-index: 20; background: var(--bg);
-      display: flex; align-items: center; justify-content: space-between;
+      position: sticky; top: 0; z-index: 20;
+      background: var(--bg);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
       padding: calc(12px + env(safe-area-inset-top)) 0 12px 0;
-      border-bottom: 1px solid var(--border); margin-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
     }
-    header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; display: inline-flex; align-items: center; gap: 8px; }
+    header h1 {
+      font-size: 17px; font-weight: 700; margin: 0; letter-spacing: -.01em;
+      display: inline-flex; align-items: center; gap: 8px; min-width: 0;
+    }
+
     .net-badge {
-      display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
-      padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted);
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 11px; font-weight: 600; letter-spacing: .01em;
+      padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--muted);
+      background: var(--surface);
     }
-    .net-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+    .net-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
     .net-badge.offline .net-dot { background: var(--err); }
-    .net-badge.offline { color: #ff8e88; border-color: #6e2626; }
+    .net-badge.offline { color: #ff9c97; border-color: #6e2626; background: var(--err-soft); }
+
     .sys-bar {
-      display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted);
-      margin: -6px 0 12px 0; padding: 6px 10px; background: var(--card);
-      border: 1px solid var(--border); border-radius: 10px;
+      display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+      font-size: 12px; color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      margin: -4px 0 14px 0; padding: 8px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border); border-radius: var(--radius-sm);
     }
     .sys-bar span strong { color: var(--text); font-weight: 600; }
-    .hdr-actions { display: flex; gap: 8px; }
+
+    .hdr-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
     button, .btn {
-      appearance: none; border: 1px solid var(--border); background: var(--card); color: var(--text);
-      border-radius: 10px; padding: 10px 14px; font-size: 15px; font-weight: 600; cursor: pointer;
-      min-height: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: var(--radius-sm);
+      padding: 10px 14px;
+      font-size: 14px; font-weight: 600; font-family: inherit;
+      cursor: pointer;
+      min-height: 44px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      text-decoration: none;
+      transition: background .15s var(--ease), border-color .15s var(--ease), transform .12s var(--ease);
     }
-    button:active { transform: scale(.98); }
-    button.primary { background: var(--accent); color: #081018; border-color: var(--accent); }
-    button.danger { border-color: #6e2626; color: #ff8e88; }
-    button.small { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+    button:hover:not(:disabled), .btn:hover { background: var(--card-hover); border-color: var(--border-strong); }
+    button:active:not(:disabled), .btn:active { transform: scale(.98); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    button.primary { background: var(--accent); color: #071019; border-color: var(--accent); }
+    button.primary:hover:not(:disabled) { background: #74b4ff; border-color: #74b4ff; }
+    button.danger { border-color: #6e2626; color: #ff9c97; }
+    button.danger:hover:not(:disabled) { background: var(--err-soft); border-color: var(--err); }
+    button.confirming {
+      background: var(--warn-soft); border-color: var(--warn); color: #f5c85c;
+    }
+    button.small, .btn.small { min-height: 36px; padding: 6px 11px; font-size: 13px; }
+    button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+    button.ghost:hover:not(:disabled) { background: var(--card-hover); color: var(--text); }
+
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 14px; margin-bottom: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 12px;
     }
+
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+
     .deck-btn {
-      min-height: 64px; text-align: left; flex-direction: column; align-items: flex-start; gap: 4px;
+      min-height: 68px; text-align: left;
+      flex-direction: column; align-items: flex-start; justify-content: space-between;
+      gap: 6px; padding: 12px 13px;
     }
-    .deck-btn small { color: var(--muted); font-weight: 400; font-size: 12px; }
+    .deck-btn-label { font-size: 14.5px; font-weight: 600; line-height: 1.25; }
+    .deck-btn small { color: var(--muted); font-weight: 500; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
+    .deck-btn[data-state="running"] {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .deck-btn[data-state="running"] small { color: var(--accent); }
+    .deck-btn[data-state="ok"] { border-color: rgba(63, 185, 80, .55); }
+    .deck-btn[data-state="fail"] { border-color: rgba(248, 81, 73, .55); }
+
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+      padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--muted);
+    }
+    .status-pill.running { color: var(--accent); border-color: rgba(88, 166, 255, .45); background: var(--accent-soft); }
+    .status-pill.ok { color: var(--ok); border-color: rgba(63, 185, 80, .45); background: var(--ok-soft); }
+    .status-pill.fail { color: #ff9c97; border-color: rgba(248, 81, 73, .45); background: var(--err-soft); }
+    .status-pill.warn { color: #f5c85c; border-color: rgba(210, 153, 34, .45); background: var(--warn-soft); }
+
     pre {
-      background: #090c10; border: 1px solid var(--border); border-radius: 10px;
+      background: #090c10; border: 1px solid var(--border); border-radius: var(--radius-sm);
       padding: 12px; overflow: auto; -webkit-overflow-scrolling: touch;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 12.5px; line-height: 1.45; white-space: pre;
+      font-size: 12.5px; line-height: 1.5; white-space: pre;
       margin: 10px 0 0 0; max-height: 45vh;
+      scrollbar-color: var(--border-strong) transparent;
+      scrollbar-width: thin;
     }
+
     textarea, input[type="text"] {
-      width: 100%; background: #090c10; color: var(--text); border: 1px solid var(--border);
-      border-radius: 10px; padding: 12px; font-size: 15px; font-family: inherit;
+      width: 100%; background: #090c10; color: var(--text);
+      border: 1px solid var(--border); border-radius: var(--radius-sm);
+      padding: 11px 12px; font-size: 15px; font-family: inherit;
     }
-    textarea { min-height: 140px; resize: vertical; }
+    textarea::placeholder, input[type="text"]::placeholder { color: var(--muted); opacity: .85; }
+    textarea { min-height: 148px; resize: vertical; }
+
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    .row-between { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+
+    .dropzone {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 6px; padding: 18px 14px; margin-top: 10px;
+      border: 1.5px dashed var(--border-strong); border-radius: var(--radius-sm);
+      background: var(--surface); color: var(--muted);
+      text-align: center; cursor: pointer; min-height: 84px;
+      transition: border-color .15s var(--ease), background .15s var(--ease), color .15s var(--ease);
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent); background: var(--accent-soft); color: var(--text);
+    }
+    .dropzone strong { color: var(--text); font-size: 14px; }
+    .dropzone span { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+
     .file-row {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 10px 0; border-bottom: 1px solid var(--border);
+      padding: 11px 0; border-bottom: 1px solid var(--border);
     }
-    .file-row:last-child { border-bottom: none; }
+    .file-row:last-child { border-bottom: none; padding-bottom: 2px; }
     .file-meta { min-width: 0; flex: 1; }
-    .file-name { font-weight: 600; word-break: break-all; }
-    .file-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
-    nav.tabs {
-      position: fixed; left: 0; right: 0; bottom: 0; background: #0b0e13;
-      border-top: 1px solid var(--border); display: flex;
-      padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) 8px; gap: 6px;
+    .file-name { font-weight: 600; font-size: 14px; word-break: break-word; }
+    .file-sub { color: var(--muted); font-size: 12px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .file-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+    .pair-qr-box {
+      background: #ffffff; padding: 10px; border-radius: var(--radius-sm);
+      display: inline-flex; align-items: center; justify-content: center;
+      margin-top: 10px; max-width: 180px;
     }
-    nav.tabs button { flex: 1; border: none; background: transparent; color: var(--muted); }
-    nav.tabs button.active { background: var(--card); color: var(--accent); }
+    .pair-qr-box svg { width: 156px; height: 156px; display: block; }
+
+    nav.tabs {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      background: rgba(11, 14, 19, .96);
+      border-top: 1px solid var(--border);
+      display: flex; justify-content: center;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) 8px;
+    }
+    .tabs-inner { display: flex; gap: 6px; width: 100%; max-width: 720px; }
+    nav.tabs button {
+      flex: 1; border: 1px solid transparent; background: transparent; color: var(--muted);
+      flex-direction: column; gap: 3px; min-height: 52px; padding: 6px 8px;
+      font-size: 12px; font-weight: 600;
+    }
+    nav.tabs button svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    nav.tabs button.active { background: var(--card); border-color: var(--border); color: var(--accent); }
+
     .hidden { display: none !important; }
+
     .toast {
-      position: fixed; bottom: calc(76px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
-      background: #1f2630; border: 1px solid var(--border); color: var(--text);
-      padding: 10px 16px; border-radius: 999px; font-size: 14px; z-index: 50;
-      box-shadow: 0 6px 24px rgba(0,0,0,.45); pointer-events: none;
+      position: fixed; bottom: calc(82px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+      background: #1f2630; border: 1px solid var(--border-strong); color: var(--text);
+      padding: 10px 16px; border-radius: 999px; font-size: 13.5px; font-weight: 500; z-index: 50;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, .48); pointer-events: none;
       max-width: calc(100vw - 28px); text-align: center;
     }
+
     .muted { color: var(--muted); font-size: 13px; }
     .deck-group-title {
-      font-size: 12px; text-transform: uppercase; letter-spacing: .6px;
-      color: var(--muted); margin: 14px 0 8px 2px; font-weight: 700;
+      font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+      color: var(--muted); margin: 18px 0 8px 2px; font-weight: 700;
     }
-    .deck-group-title:first-child { margin-top: 0; }
+    .deck-group-title:first-child { margin-top: 2px; }
+
     .progress-wrap { margin-top: 10px; }
     .progress-track {
       width: 100%; height: 8px; background: #090c10; border: 1px solid var(--border);
       border-radius: 999px; overflow: hidden;
     }
     .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width .12s linear; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+    }
   </style>
 </head>
 <body>
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <div id="error-view" class="card hidden" style="max-width:420px;margin:48px auto;">
-    <h2 style="margin-top:0;">Cannot reach PC</h2>
-    <p id="error-msg" class="muted">Pocket Deck server is unreachable. Check Wi-Fi / Tailscale and retry.</p>
-    <button id="btn-retry" class="primary" style="width:100%;">Retry</button>
+    <h2 style="margin:0 0 8px 0;font-size:18px;">Cannot reach PC</h2>
+    <p id="error-msg" class="muted" style="margin:0 0 14px 0;">Pocket Deck server is unreachable. Check Wi-Fi or Tailscale and retry.</p>
+    <button id="btn-retry" class="primary" style="width:100%;">Retry connection</button>
   </div>
 
   <div id="lock-view" class="card hidden" style="max-width:420px;margin:48px auto;">
-    <h2 style="margin-top:0;">Pair this device</h2>
-    <p class="muted">Scan the QR shown in your Linux terminal, or enter the pairing code:</p>
-    <form id="pair-form" class="row">
-      <input id="pair-code" type="text" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters">
+    <h2 style="margin:0 0 8px 0;font-size:18px;">Pair this device</h2>
+    <p class="muted" style="margin:0 0 12px 0;">Scan the QR shown in your Linux terminal, or enter the pairing code:</p>
+    <form id="pair-form" class="row" style="margin-top:0;">
+      <input id="pair-code" type="text" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" aria-label="Pairing code">
       <button type="submit" class="primary" style="width:100%;">Unlock</button>
     </form>
   </div>
 
-  <div id="app-view" class="hidden">
+  <div id="app-view" class="app-shell hidden">
     <header>
-      <h1>Pocket Deck <span id="net-badge" class="net-badge"><span class="net-dot"></span><span id="net-label">Online</span></span></h1>
+      <h1>Pocket Deck <span id="net-badge" class="net-badge"><span class="net-dot" aria-hidden="true"></span><span id="net-label">Online</span></span></h1>
       <div class="hdr-actions">
         <button class="small" id="btn-pair-new" title="Mint pairing code">+ Device</button>
         <button class="small danger" id="btn-logout">Lock</button>
       </div>
     </header>
 
-    <div id="sys-bar" class="sys-bar hidden"></div>
+    <div id="sys-bar" class="sys-bar hidden" aria-label="Host telemetry"></div>
 
     <div id="pair-banner" class="card hidden">
-      <div class="row" style="justify-content:space-between;margin-top:0;">
+      <div class="row-between">
         <div>
           <div class="muted">One-time pairing code (valid 120s)</div>
-          <strong id="new-pair-code" style="font-size:20px;letter-spacing:1px;"></strong>
+          <strong id="new-pair-code" style="font-size:20px;letter-spacing:1px;font-variant-numeric:tabular-nums;"></strong>
         </div>
-        <button class="small" onclick="document.getElementById('pair-banner').classList.add('hidden')">Close</button>
+        <div class="row" style="margin-top:0;">
+          <button class="small" id="btn-copy-pair">Copy</button>
+          <button class="small ghost" id="btn-close-pair">Close</button>
+        </div>
       </div>
+      <div id="pair-qr-wrap" class="pair-qr-box hidden" aria-label="Pairing QR code"></div>
     </div>
 
-    <section id="tab-deck">
-      <div id="deck-grid"></div>
-      <div id="deck-output-wrap" class="card hidden" style="margin-top:12px;">
-        <div class="row" style="justify-content:space-between;margin-top:0;">
-          <strong id="deck-output-title">Output</strong>
-          <span id="deck-output-meta" class="muted"></span>
-        </div>
-        <pre id="deck-output"></pre>
-      </div>
-    </section>
-
-    <section id="tab-files" class="hidden">
-      <div class="card">
-        <div class="row" style="margin-top:0;justify-content:space-between;">
-          <strong>Upload to PC</strong>
-          <span id="upload-limit" class="muted"></span>
-        </div>
-        <div class="row">
-          <input id="file-input" type="file" multiple style="flex:1;">
-          <button id="btn-upload" class="primary">Upload</button>
-        </div>
-        <div id="upload-progress-wrap" class="progress-wrap hidden">
-          <div class="row" style="margin-top:0;margin-bottom:4px;justify-content:space-between;">
-            <span class="muted">Uploading...</span>
-            <span id="upload-progress-label" class="muted">0%</span>
+    <main>
+      <section id="tab-deck" role="tabpanel" aria-labelledby="tab-btn-deck">
+        <div id="deck-grid"></div>
+        <div id="deck-output-wrap" class="card hidden" style="margin-top:14px;">
+          <div class="row-between">
+            <div class="row" style="margin-top:0;">
+              <strong id="deck-output-title">Output</strong>
+              <span id="deck-output-meta" class="status-pill" aria-live="polite"></span>
+            </div>
+            <div class="row" style="margin-top:0;">
+              <button class="small" id="btn-copy-output">Copy</button>
+              <button class="small ghost" id="btn-clear-output">Clear</button>
+            </div>
           </div>
-          <div class="progress-track"><div id="upload-progress-fill" class="progress-fill"></div></div>
+          <pre id="deck-output"></pre>
         </div>
-      </div>
-      <div class="card">
-        <div class="row" style="margin-top:0;justify-content:space-between;">
-          <strong>Shared folder</strong>
-          <button id="btn-refresh-files" class="small">Refresh</button>
-        </div>
-        <input id="file-filter" type="text" placeholder="Filter files..." autocomplete="off" style="margin-top:10px;">
-        <div id="files-list" style="margin-top:8px;"></div>
-      </div>
-    </section>
+      </section>
 
-    <section id="tab-clip" class="hidden">
-      <div class="card">
-        <div class="row" style="margin-top:0;justify-content:space-between;">
-          <strong>Linux Clipboard</strong>
-          <span id="clip-backend" class="muted"></span>
+      <section id="tab-files" class="hidden" role="tabpanel" aria-labelledby="tab-btn-files">
+        <div class="card">
+          <div class="row-between">
+            <strong>Upload to PC</strong>
+            <span id="upload-limit" class="muted" style="font-variant-numeric:tabular-nums;"></span>
+          </div>
+          <input id="file-input" class="sr-only" type="file" multiple>
+          <label for="file-input" id="file-dropzone" class="dropzone">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <strong id="dropzone-title">Tap to pick files</strong>
+            <span id="dropzone-sub">or drop files here</span>
+          </label>
+          <div class="row">
+            <button id="btn-upload" class="primary" style="flex:1;" disabled>Upload</button>
+          </div>
+          <div id="upload-progress-wrap" class="progress-wrap hidden">
+            <div class="row-between" style="margin-bottom:4px;">
+              <span class="muted">Uploading...</span>
+              <span id="upload-progress-label" class="muted" style="font-variant-numeric:tabular-nums;">0%</span>
+            </div>
+            <div class="progress-track"><div id="upload-progress-fill" class="progress-fill"></div></div>
+          </div>
         </div>
-        <textarea id="clip-text" placeholder="Paste or type text to send to your Linux clipboard..."></textarea>
-        <div class="row">
-          <button id="btn-clip-pull">Pull from PC</button>
-          <button id="btn-clip-push" class="primary">Send to PC</button>
-          <button id="btn-clip-copy">Copy on Phone</button>
+        <div class="card">
+          <div class="row-between">
+            <strong>Shared folder</strong>
+            <button id="btn-refresh-files" class="small">Refresh</button>
+          </div>
+          <input id="file-filter" type="text" placeholder="Filter files..." autocomplete="off" aria-label="Filter files" style="margin-top:10px;">
+          <div id="files-list" style="margin-top:8px;"></div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <nav class="tabs">
-      <button data-tab="deck" class="active">Deck</button>
-      <button data-tab="files">Files</button>
-      <button data-tab="clip">Clipboard</button>
+      <section id="tab-clip" class="hidden" role="tabpanel" aria-labelledby="tab-btn-clip">
+        <div class="card">
+          <div class="row-between">
+            <strong>Linux Clipboard</strong>
+            <span id="clip-backend" class="muted"></span>
+          </div>
+          <textarea id="clip-text" placeholder="Paste or type text to send to your Linux clipboard..." aria-label="Clipboard text" style="margin-top:10px;"></textarea>
+          <div class="row">
+            <button id="btn-clip-pull" style="flex:1;">Pull from PC</button>
+            <button id="btn-clip-push" class="primary" style="flex:1;">Send to PC</button>
+            <button id="btn-clip-copy">Copy</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabs" aria-label="Primary">
+      <div class="tabs-inner" role="tablist">
+        <button id="tab-btn-deck" data-tab="deck" role="tab" aria-selected="true" aria-controls="tab-deck" class="active">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          Deck
+        </button>
+        <button id="tab-btn-files" data-tab="files" role="tab" aria-selected="false" aria-controls="tab-files">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          Files
+        </button>
+        <button id="tab-btn-clip" data-tab="clip" role="tab" aria-selected="false" aria-controls="tab-clip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+          Clipboard
+        </button>
+      </div>
     </nav>
   </div>
 
   <script>
     const $ = (id) => document.getElementById(id);
     let currentTab = 'deck';
+    let lastPairCopyValue = '';
 
     function toast(msg) {
       const el = $('toast');
@@ -221,6 +394,25 @@
       el.classList.remove('hidden');
       clearTimeout(toast._t);
       toast._t = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    async function copyText(text, okMsg = 'Copied') {
+      if (!text) { toast('Nothing to copy'); return; }
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          toast(okMsg);
+          return;
+        }
+      } catch (_) {}
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); toast(okMsg); } catch (_) { toast('Copy failed'); }
+      ta.remove();
     }
 
     async function api(path, opts = {}) {
@@ -233,12 +425,14 @@
     }
 
     function showLocked() {
+      stopStatusPolling();
       $('error-view').classList.add('hidden');
       $('app-view').classList.add('hidden');
       $('lock-view').classList.remove('hidden');
     }
 
     function showError(msg) {
+      stopStatusPolling();
       $('app-view').classList.add('hidden');
       $('lock-view').classList.add('hidden');
       $('error-msg').textContent = msg;
@@ -259,7 +453,9 @@
         $('tab-' + t).classList.toggle('hidden', t !== tab);
       });
       document.querySelectorAll('nav.tabs button').forEach((b) => {
-        b.classList.toggle('active', b.dataset.tab === tab);
+        const active = b.dataset.tab === tab;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
       });
       if (tab === 'files') loadFiles();
       if (tab === 'clip') pullClip();
@@ -294,21 +490,92 @@
       showLocked();
     });
 
+    $('btn-close-pair').addEventListener('click', () => {
+      $('pair-banner').classList.add('hidden');
+    });
+
+    $('btn-copy-pair').addEventListener('click', () => {
+      copyText(lastPairCopyValue, lastPairCopyValue.startsWith('http') ? 'Pairing link copied' : 'Pairing code copied');
+    });
+
     $('btn-pair-new').addEventListener('click', async () => {
       const res = await api('/api/pair/new', { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        $('new-pair-code').textContent = data.code;
-        $('pair-banner').classList.remove('hidden');
+      if (!res.ok) return;
+      const data = await res.json();
+      $('new-pair-code').textContent = data.code || '';
+      lastPairCopyValue = data.url || data.code || '';
+      $('btn-copy-pair').textContent = data.url ? 'Copy link' : 'Copy code';
+
+      const qrWrap = $('pair-qr-wrap');
+      qrWrap.innerHTML = '';
+      if (data.qr_svg && typeof data.qr_svg === 'string') {
+        const doc = new DOMParser().parseFromString(data.qr_svg, 'image/svg+xml');
+        const svg = doc.documentElement;
+        if (svg && svg.tagName.toLowerCase() === 'svg') {
+          qrWrap.appendChild(document.importNode(svg, true));
+          qrWrap.classList.remove('hidden');
+        } else {
+          qrWrap.classList.add('hidden');
+        }
+      } else {
+        qrWrap.classList.add('hidden');
       }
+      $('pair-banner').classList.remove('hidden');
     });
+
+    $('btn-copy-output').addEventListener('click', () => {
+      copyText($('deck-output').textContent, 'Output copied');
+    });
+
+    $('btn-clear-output').addEventListener('click', () => {
+      $('deck-output').textContent = '';
+      $('deck-output-wrap').classList.add('hidden');
+    });
+
+    function armInlineConfirm(btn, onConfirm, promptLabel, restoreFn) {
+      if (btn.dataset.confirming === 'true') {
+        clearTimeout(btn._confirmTimer);
+        btn.dataset.confirming = '';
+        btn.classList.remove('confirming');
+        restoreFn();
+        onConfirm();
+        return;
+      }
+      btn.dataset.confirming = 'true';
+      btn.classList.add('confirming');
+      promptLabel();
+      clearTimeout(btn._confirmTimer);
+      btn._confirmTimer = setTimeout(() => {
+        btn.dataset.confirming = '';
+        btn.classList.remove('confirming');
+        restoreFn();
+      }, 4000);
+    }
 
     function makeDeckBtn(a) {
       const btn = document.createElement('button');
       btn.className = 'deck-btn';
-      btn.innerHTML = `<span></span><small>${a.confirm ? 'Requires confirmation' : 'Tap to run'}</small>`;
-      btn.querySelector('span').textContent = a.label;
-      btn.addEventListener('click', () => runAction(a));
+      const label = document.createElement('span');
+      label.className = 'deck-btn-label';
+      label.textContent = a.label;
+      const sub = document.createElement('small');
+      const defaultSub = a.confirm ? 'Requires confirmation' : 'Tap to run';
+      sub.textContent = defaultSub;
+      btn.append(label, sub);
+
+      btn.addEventListener('click', () => {
+        if (btn.dataset.state === 'running') return;
+        if (a.confirm) {
+          armInlineConfirm(
+            btn,
+            () => runAction(a, btn, sub, defaultSub),
+            () => { sub.textContent = 'Tap again to run'; },
+            () => { sub.textContent = defaultSub; }
+          );
+          return;
+        }
+        runAction(a, btn, sub, defaultSub);
+      });
       return btn;
     }
 
@@ -346,60 +613,82 @@
       }
     }
 
-    async function runAction(a) {
-      if (a.confirm && !confirm(`Run "${a.label}"?`)) return;
+    function setOutputMeta(text, kind) {
+      const meta = $('deck-output-meta');
+      meta.textContent = text;
+      meta.className = 'status-pill' + (kind ? ' ' + kind : '');
+    }
+
+    async function runAction(a, btn, sub, defaultSub) {
+      btn.dataset.state = 'running';
+      sub.textContent = 'Running...';
       $('deck-output-wrap').classList.remove('hidden');
       $('deck-output-title').textContent = a.label;
-      $('deck-output-meta').textContent = 'Running...';
+      setOutputMeta('Running...', 'running');
       const outEl = $('deck-output');
       outEl.textContent = '';
 
-      const res = await api('/api/actions/' + encodeURIComponent(a.id) + '/stream', { method: 'POST' });
-      if (!res.ok || !res.body) {
-        const fb = await api('/api/actions/' + encodeURIComponent(a.id), { method: 'POST' });
-        const data = await fb.json();
-        $('deck-output-meta').textContent = `${data.ok ? 'OK' : 'FAIL'} · ${data.duration_ms}ms`;
-        outEl.textContent = data.output || '(no output)';
-        return;
-      }
+      try {
+        const res = await api('/api/actions/' + encodeURIComponent(a.id) + '/stream', { method: 'POST' });
+        if (!res.ok || !res.body) {
+          const fb = await api('/api/actions/' + encodeURIComponent(a.id), { method: 'POST' });
+          const data = await fb.json();
+          const ok = !!data.ok;
+          btn.dataset.state = ok ? 'ok' : 'fail';
+          sub.textContent = ok ? `OK · ${data.duration_ms}ms` : `Failed · ${data.duration_ms}ms`;
+          setOutputMeta(`${ok ? 'OK' : 'FAIL'} · ${data.duration_ms}ms`, ok ? 'ok' : 'fail');
+          outEl.textContent = data.output || '(no output)';
+          return;
+        }
 
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      let hasLines = false;
-      let doneInfo = null;
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        let hasLines = false;
+        let doneInfo = null;
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let sep;
-        while ((sep = buf.indexOf('\n\n')) !== -1) {
-          const frame = buf.slice(0, sep);
-          buf = buf.slice(sep + 2);
-          let ev = 'message';
-          let dataStr = '';
-          for (const row of frame.split('\n')) {
-            if (row.startsWith('event:')) ev = row.slice(6).trim();
-            else if (row.startsWith('data:')) dataStr += row.slice(5).trim();
-          }
-          if (!dataStr) continue;
-          if (ev === 'line') {
-            const line = JSON.parse(dataStr);
-            outEl.textContent += (hasLines ? '\n' : '') + line;
-            outEl.scrollTop = outEl.scrollHeight;
-            hasLines = true;
-          } else if (ev === 'done') {
-            doneInfo = JSON.parse(dataStr);
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let sep;
+          while ((sep = buf.indexOf('\n\n')) !== -1) {
+            const frame = buf.slice(0, sep);
+            buf = buf.slice(sep + 2);
+            let ev = 'message';
+            let dataStr = '';
+            for (const row of frame.split('\n')) {
+              if (row.startsWith('event:')) ev = row.slice(6).trim();
+              else if (row.startsWith('data:')) dataStr += row.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            if (ev === 'line') {
+              const line = JSON.parse(dataStr);
+              outEl.textContent += (hasLines ? '\n' : '') + line;
+              outEl.scrollTop = outEl.scrollHeight;
+              hasLines = true;
+            } else if (ev === 'done') {
+              doneInfo = JSON.parse(dataStr);
+            }
           }
         }
-      }
-      if (!hasLines) outEl.textContent = '(no output)';
-      if (doneInfo) {
-        const status = doneInfo.timed_out ? 'TIMEOUT' : (doneInfo.ok ? 'OK' : 'FAIL');
-        $('deck-output-meta').textContent = `${status} · ${doneInfo.duration_ms}ms`;
-      } else {
-        $('deck-output-meta').textContent = 'Done';
+        if (!hasLines) outEl.textContent = '(no output)';
+        if (doneInfo) {
+          const status = doneInfo.timed_out ? 'TIMEOUT' : (doneInfo.ok ? 'OK' : 'FAIL');
+          const kind = doneInfo.timed_out ? 'warn' : (doneInfo.ok ? 'ok' : 'fail');
+          btn.dataset.state = doneInfo.ok ? 'ok' : 'fail';
+          sub.textContent = `${status} · ${doneInfo.duration_ms}ms`;
+          setOutputMeta(`${status} · ${doneInfo.duration_ms}ms`, kind);
+        } else {
+          btn.dataset.state = 'ok';
+          sub.textContent = defaultSub;
+          setOutputMeta('Done', 'ok');
+        }
+      } catch (err) {
+        btn.dataset.state = 'fail';
+        sub.textContent = defaultSub;
+        setOutputMeta('Error', 'fail');
+        if (err && err.message !== 'Unauthorized') toast('Action failed');
       }
     }
 
@@ -407,6 +696,16 @@
       if (n < 1024) return n + ' B';
       if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
       return (n / 1048576).toFixed(1) + ' MB';
+    }
+
+    function fmtRelativeTime(epochSecs) {
+      if (!epochSecs) return '';
+      const diff = Math.max(0, Math.floor(Date.now() / 1000) - epochSecs);
+      if (diff < 45) return 'just now';
+      if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+      if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+      if (diff < 2592000) return Math.floor(diff / 86400) + 'd ago';
+      return new Date(epochSecs * 1000).toLocaleDateString();
     }
 
     let cachedFiles = [];
@@ -417,7 +716,7 @@
       const list = $('files-list');
       list.innerHTML = '';
       if (!files.length) {
-        list.innerHTML = `<div class="muted">${cachedFiles.length ? 'No matching files.' : 'Folder is empty.'}</div>`;
+        list.innerHTML = `<div class="muted" style="padding:8px 0;">${cachedFiles.length ? 'No matching files.' : 'Shared folder is empty.'}</div>`;
         return;
       }
       for (const f of files) {
@@ -430,8 +729,12 @@
         name.textContent = f.name;
         const sub = document.createElement('div');
         sub.className = 'file-sub';
-        sub.textContent = fmtSize(f.size);
+        const rel = fmtRelativeTime(f.modified);
+        sub.textContent = rel ? `${fmtSize(f.size)} · ${rel}` : fmtSize(f.size);
         meta.append(name, sub);
+
+        const actions = document.createElement('div');
+        actions.className = 'file-actions';
 
         const dl = document.createElement('a');
         dl.className = 'btn small';
@@ -441,13 +744,20 @@
         const del = document.createElement('button');
         del.className = 'small danger';
         del.textContent = 'Del';
-        del.addEventListener('click', async () => {
-          if (!confirm(`Delete ${f.name}?`)) return;
-          const r = await api('/api/files/' + encodeURIComponent(f.name), { method: 'DELETE' });
-          if (r.ok) { toast('Deleted'); loadFiles(); }
+        del.addEventListener('click', () => {
+          armInlineConfirm(
+            del,
+            async () => {
+              const r = await api('/api/files/' + encodeURIComponent(f.name), { method: 'DELETE' });
+              if (r.ok) { toast('Deleted'); loadFiles(); }
+            },
+            () => { del.textContent = 'Confirm?'; },
+            () => { del.textContent = 'Del'; }
+          );
         });
 
-        row.append(meta, dl, del);
+        actions.append(dl, del);
+        row.append(meta, actions);
         list.appendChild(row);
       }
     }
@@ -461,11 +771,44 @@
     $('file-filter').addEventListener('input', renderFiles);
     $('btn-refresh-files').addEventListener('click', loadFiles);
 
+    let pendingFiles = [];
+
+    function updateDropzone(files) {
+      pendingFiles = Array.from(files || []);
+      const btn = $('btn-upload');
+      if (!pendingFiles.length) {
+        $('dropzone-title').textContent = 'Tap to pick files';
+        $('dropzone-sub').textContent = 'or drop files here';
+        btn.disabled = true;
+        return;
+      }
+      const total = pendingFiles.reduce((acc, f) => acc + f.size, 0);
+      $('dropzone-title').textContent = pendingFiles.length === 1
+        ? pendingFiles[0].name
+        : `${pendingFiles.length} files selected`;
+      $('dropzone-sub').textContent = fmtSize(total);
+      btn.disabled = false;
+    }
+
+    $('file-input').addEventListener('change', (e) => updateDropzone(e.target.files));
+
+    const dz = $('file-dropzone');
+    ['dragenter', 'dragover'].forEach((ev) => {
+      dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+    });
+    ['dragleave', 'drop'].forEach((ev) => {
+      dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('dragover'); });
+    });
+    dz.addEventListener('drop', (e) => {
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        updateDropzone(e.dataTransfer.files);
+      }
+    });
+
     $('btn-upload').addEventListener('click', () => {
-      const input = $('file-input');
-      if (!input.files.length) { toast('Pick a file first'); return; }
+      if (!pendingFiles.length) { toast('Pick a file first'); return; }
       const fd = new FormData();
-      for (const f of input.files) fd.append('file', f, f.name);
+      for (const f of pendingFiles) fd.append('file', f, f.name);
       $('btn-upload').disabled = true;
       const wrap = $('upload-progress-wrap');
       const fill = $('upload-progress-fill');
@@ -485,14 +828,15 @@
         }
       };
       xhr.onload = async () => {
-        $('btn-upload').disabled = false;
         wrap.classList.add('hidden');
         if (xhr.status === 401) { showLocked(); return; }
         if (xhr.status >= 200 && xhr.status < 300) {
-          input.value = '';
+          $('file-input').value = '';
+          updateDropzone([]);
           toast('Uploaded');
           await loadFiles();
         } else {
+          $('btn-upload').disabled = false;
           toast('Upload failed (' + xhr.status + ')');
         }
       };
@@ -530,16 +874,8 @@
       }
     });
 
-    $('btn-clip-copy').addEventListener('click', async () => {
-      const text = $('clip-text').value;
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        toast('Copied on phone');
-      } else {
-        $('clip-text').select();
-        document.execCommand('copy');
-        toast('Copied (fallback)');
-      }
+    $('btn-clip-copy').addEventListener('click', () => {
+      copyText($('clip-text').value, 'Copied on phone');
     });
 
     let statusTimer = null;
@@ -564,6 +900,32 @@
       } catch (_) {}
     }
 
+    function startStatusPolling() {
+      stopStatusPolling();
+      if (document.hidden || $('app-view').classList.contains('hidden')) return;
+      statusTimer = setInterval(() => {
+        if (!document.hidden && !$('app-view').classList.contains('hidden')) {
+          loadStatus();
+        }
+      }, 10000);
+    }
+
+    function stopStatusPolling() {
+      if (statusTimer) {
+        clearInterval(statusTimer);
+        statusTimer = null;
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopStatusPolling();
+      } else if (!$('app-view').classList.contains('hidden')) {
+        loadStatus();
+        startStatusPolling();
+      }
+    });
+
     async function boot() {
       try {
         const res = await api('/api/me');
@@ -573,13 +935,7 @@
         showApp();
         await loadDeck();
         loadStatus();
-        if (!statusTimer) {
-          statusTimer = setInterval(() => {
-            if (document.visibilityState === 'visible' && !$('app-view').classList.contains('hidden')) {
-              loadStatus();
-            }
-          }, 10000);
-        }
+        startStatusPolling();
       } catch (err) {
         if (err && err.message === 'Unauthorized') return;
         showError((err && err.message) ? err.message : 'Unable to connect to Pocket Deck.');
