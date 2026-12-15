@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 struct CliArgs {
     pair_only: bool,
     doctor: bool,
+    admin: bool,
     config_path: PathBuf,
     bind: Option<String>,
     port: Option<u16>,
@@ -28,6 +29,7 @@ fn parse_args() -> Result<CliArgs, String> {
     let mut args = CliArgs {
         pair_only: false,
         doctor: false,
+        admin: false,
         config_path: config::default_config_path(),
         bind: None,
         port: None,
@@ -41,6 +43,7 @@ fn parse_args() -> Result<CliArgs, String> {
         match arg.as_str() {
             "pair" => args.pair_only = true,
             "doctor" | "--doctor" => args.doctor = true,
+            "admin" => args.admin = true,
             "-h" | "--help" => {
                 print_help();
                 process::exit(0);
@@ -81,6 +84,7 @@ USAGE:
   koudai [OPTIONS]
   koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
   koudai doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
+  koudai admin [OPTIONS]    Local web panel (127.0.0.1 only) to edit the Deck's buttons
 
 OPTIONS:
   --config <PATH>   Path to config.toml (default: ~/.config/koudai/config.toml)
@@ -124,6 +128,11 @@ async fn main() {
                 process::exit(1);
             }
         }
+    }
+
+    if cli.admin {
+        run_admin(cli.config_path.clone()).await;
+        return;
     }
 
     if cli.rotate_token {
@@ -315,6 +324,38 @@ async fn main() {
             eprintln!("grace period over, dropping remaining connections");
         }
     }
+}
+
+/// `koudai admin`: serve the local editor until Ctrl-C. Never binds anything but loopback.
+async fn run_admin(config_path: PathBuf) {
+    if let Err(e) = config::load_or_create(&config_path) {
+        eprintln!("error: {e}");
+        process::exit(1);
+    }
+    let listener = match TcpListener::bind("127.0.0.1:0").await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("error: cannot bind 127.0.0.1: {e}");
+            process::exit(1);
+        }
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let (app, token) = match koudai::admin::router(config_path.clone(), port) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            process::exit(1);
+        }
+    };
+    println!("koudai admin — editing {}", config_path.display());
+    println!("Open this one-time URL in your browser (Ctrl-C to stop):\n");
+    println!("  http://127.0.0.1:{port}/login?token={token}\n");
+    println!("Changes apply to the running server within ~2 s (no restart).");
+    let _ = axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await;
 }
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
