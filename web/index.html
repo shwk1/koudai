@@ -20,11 +20,13 @@
     body {
       margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg); color: var(--text);
-      padding: env(safe-area-inset-top) 14px calc(76px + env(safe-area-inset-bottom)) 14px;
+      padding: 0 calc(14px + env(safe-area-inset-right)) calc(76px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
     }
     header {
+      position: sticky; top: 0; z-index: 20; background: var(--bg);
       display: flex; align-items: center; justify-content: space-between;
-      padding: 12px 0; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+      padding: calc(12px + env(safe-area-inset-top)) 0 12px 0;
+      border-bottom: 1px solid var(--border); margin-bottom: 14px;
     }
     header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; display: inline-flex; align-items: center; gap: 8px; }
     .net-badge {
@@ -61,7 +63,9 @@
     .deck-btn small { color: var(--muted); font-weight: 400; font-size: 12px; }
     pre {
       background: #090c10; border: 1px solid var(--border); border-radius: 10px;
-      padding: 12px; overflow-x: auto; font-size: 13px; line-height: 1.4; white-space: pre-wrap; word-break: break-word;
+      padding: 12px; overflow: auto; -webkit-overflow-scrolling: touch;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px; line-height: 1.45; white-space: pre;
       margin: 10px 0 0 0; max-height: 45vh;
     }
     textarea, input[type="text"] {
@@ -87,9 +91,11 @@
     nav.tabs button.active { background: var(--card); color: var(--accent); }
     .hidden { display: none !important; }
     .toast {
-      position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+      position: fixed; bottom: calc(76px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
       background: #1f2630; border: 1px solid var(--border); color: var(--text);
-      padding: 10px 16px; border-radius: 999px; font-size: 14px; z-index: 50; box-shadow: 0 6px 24px rgba(0,0,0,.45);
+      padding: 10px 16px; border-radius: 999px; font-size: 14px; z-index: 50;
+      box-shadow: 0 6px 24px rgba(0,0,0,.45); pointer-events: none;
+      max-width: calc(100vw - 28px); text-align: center;
     }
     .muted { color: var(--muted); font-size: 13px; }
     .deck-group-title {
