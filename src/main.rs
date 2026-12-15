@@ -279,6 +279,16 @@ async fn main() {
     };
     let local_addr = listener.local_addr().unwrap_or(bind_addr);
 
+    let snapshot = koudai::running::RunningSnapshot::for_current_process(
+        local_addr.ip().to_string(),
+        local_addr.port(),
+        shared_dir.display().to_string(),
+        cfg.max_upload_mb,
+    );
+    if let Err(e) = koudai::running::write(&state_dir, &snapshot) {
+        eprintln!("warning: could not write running.json: {e}");
+    }
+
     let pair_code = auth.current_pair_code().unwrap_or_default();
     println!("koudai listening on http://{local_addr}");
     println!("config:     {}", cli.config_path.display());
@@ -324,6 +334,7 @@ async fn main() {
             eprintln!("grace period over, dropping remaining connections");
         }
     }
+    koudai::running::remove(&state_dir);
 }
 
 /// `koudai admin`: serve the local editor until Ctrl-C. Never binds anything but loopback.
