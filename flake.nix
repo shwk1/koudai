@@ -14,7 +14,7 @@
       packages = forAllSystems (pkgs: rec {
         koudai = pkgs.rustPlatform.buildRustPackage {
           pname = "koudai";
-          version = "1.0.3";
+          version = "1.0.4";
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           # Unit tests spawn python3 (actions::tests); the build sandbox does not ship it.
