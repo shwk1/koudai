@@ -92,11 +92,7 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
                 combined.push_str(&stderr);
             }
             if combined.len() > MAX_OUTPUT_BYTES || out_cut || err_cut {
-                let mut idx = MAX_OUTPUT_BYTES.min(combined.len());
-                while idx > 0 && !combined.is_char_boundary(idx) {
-                    idx -= 1;
-                }
-                combined.truncate(idx);
+                truncate_utf8(&mut combined, MAX_OUTPUT_BYTES);
                 combined.push_str("\n...[truncated]");
             }
             Some(ActionRunResult {
@@ -125,6 +121,44 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
             output: format!("timed out after {}s", timeout.as_secs()),
         }),
     }
+}
+
+/// Cut `s` to at most `max_bytes`, backing off to a UTF-8 character boundary.
+pub(crate) fn truncate_utf8(s: &mut String, max_bytes: usize) {
+    if s.len() <= max_bytes {
+        return;
+    }
+    let mut idx = max_bytes;
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    s.truncate(idx);
+}
+
+/// True if `prog` resolves to an executable file: used as-is when it has a path separator,
+/// otherwise searched in `PATH`. Backs both clipboard backend detection and `koudai doctor`.
+pub fn program_exists(prog: &str) -> bool {
+    let p = std::path::Path::new(prog);
+    if p.components().count() > 1 {
+        return is_executable(p);
+    }
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| is_executable(&dir.join(prog)))
+}
+
+#[cfg(unix)]
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .map(|m| m.is_file() && (m.permissions().mode() & 0o111 != 0))
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &std::path::Path) -> bool {
+    path.is_file()
 }
 
 /// Read a child pipe to EOF keeping at most `cap` bytes; the rest is drained and dropped so
@@ -371,6 +405,28 @@ mod tests {
         assert!(res.output.starts_with("1\n2\n3\n"));
         assert!(res.output.ends_with("\n...[truncated]"));
         assert!(res.output.len() <= MAX_OUTPUT_BYTES + "\n...[truncated]".len());
+    }
+
+    #[test]
+    fn truncate_utf8_backs_off_to_a_char_boundary() {
+        let mut s = "aé".to_string(); // 'é' is 2 bytes: cutting at 2 would split it
+        truncate_utf8(&mut s, 2);
+        assert_eq!(s, "a");
+        let mut s = "abc".to_string();
+        truncate_utf8(&mut s, 3);
+        assert_eq!(s, "abc");
+    }
+
+    #[test]
+    fn program_exists_checks_path_and_exec_bit() {
+        assert!(program_exists("sh"));
+        assert!(program_exists("/bin/sh"));
+        assert!(!program_exists("koudai-no-such-program"));
+        assert!(!program_exists("/nonexistent/koudai"));
+        let plain = std::env::temp_dir().join(format!("koudai-notexec-{}", std::process::id()));
+        std::fs::write(&plain, "x").unwrap();
+        assert!(!program_exists(plain.to_str().unwrap()), "no exec bit");
+        let _ = std::fs::remove_file(&plain);
     }
 
     #[tokio::test]

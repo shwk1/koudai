@@ -196,7 +196,7 @@ async fn main() {
             .actions
             .iter()
             .map(|a| a.program.as_str())
-            .filter(|prog| !program_in_path(prog))
+            .filter(|prog| !koudai::actions::program_exists(prog))
             .collect();
         if missing.is_empty() {
             println!("actions:    {} (all binaries found)", cfg.actions.len());
@@ -438,15 +438,4 @@ fn try_restart_user_service() -> bool {
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
-}
-
-fn program_in_path(prog: &str) -> bool {
-    let p = std::path::Path::new(prog);
-    if p.components().count() > 1 {
-        return p.is_file();
-    }
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&paths).any(|dir| dir.join(prog).is_file())
 }
