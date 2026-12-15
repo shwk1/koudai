@@ -312,4 +312,63 @@ mod tests {
         assert!(body.contains("data: \"after\""), "{body}");
         assert!(body.contains("\"ok\":true"), "{body}");
     }
+
+    #[test]
+    fn list_summaries_preserves_fields() {
+        let actions = vec![ActionConfig {
+            id: "uptime".to_string(),
+            label: "System Uptime".to_string(),
+            program: "uptime".to_string(),
+            args: vec![],
+            timeout_secs: 5,
+            confirm: true,
+            group: Some("System".to_string()),
+        }];
+        let summaries = list_summaries(&actions);
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].id, "uptime");
+        assert_eq!(summaries[0].label, "System Uptime");
+        assert!(summaries[0].confirm);
+        assert_eq!(summaries[0].group.as_deref(), Some("System"));
+    }
+
+    #[tokio::test]
+    async fn run_allowlisted_combines_stdout_stderr_and_truncates_utf8_safely() {
+        // Test stderr-only + stdout+stderr separation
+        let actions = vec![
+            ActionConfig {
+                id: "both".to_string(),
+                label: "Both".to_string(),
+                program: "python3".to_string(),
+                args: vec![
+                    "-c".to_string(),
+                    "import sys; sys.stdout.write('out'); sys.stderr.write('err')".to_string(),
+                ],
+                timeout_secs: 5,
+                confirm: false,
+                group: None,
+            },
+            ActionConfig {
+                id: "big".to_string(),
+                label: "Big".to_string(),
+                program: "python3".to_string(),
+                args: vec![
+                    "-c".to_string(),
+                    "import sys; sys.stdout.write('é' * 40000)".to_string(),
+                ],
+                timeout_secs: 5,
+                confirm: false,
+                group: None,
+            },
+        ];
+        let both = run_allowlisted(&actions, "both").await.unwrap();
+        assert!(both.ok);
+        assert_eq!(both.output, "out\nerr");
+
+        let big = run_allowlisted(&actions, "big").await.unwrap();
+        assert!(big.ok);
+        assert!(big.output.contains("[truncated]"));
+        // 64 KiB cap + truncation suffix
+        assert!(big.output.len() > 60_000 && big.output.len() < 66_000);
+    }
 }

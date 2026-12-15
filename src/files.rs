@@ -311,6 +311,28 @@ mod tests {
         assert_eq!(sanitize_filename("a/b.txt"), Err(StatusCode::BAD_REQUEST));
         assert_eq!(sanitize_filename("a\\b.txt"), Err(StatusCode::BAD_REQUEST));
         assert_eq!(sanitize_filename("photo.jpg").as_deref(), Ok("photo.jpg"));
+        let max_ok = "a".repeat(200);
+        assert_eq!(sanitize_filename(&max_ok).as_deref(), Ok(max_ok.as_str()));
+        let too_long = "a".repeat(201);
+        assert_eq!(sanitize_filename(&too_long), Err(StatusCode::BAD_REQUEST));
+    }
+
+    #[tokio::test]
+    async fn ensure_shared_dir_and_list_files_skip_subdirs() {
+        let root = scratch_dir("list-files");
+        let nested = root.join("sub");
+        let ensured = ensure_shared_dir(&nested).unwrap();
+        assert!(ensured.is_dir());
+        assert_eq!(ensured, std::fs::canonicalize(&nested).unwrap());
+
+        std::fs::write(ensured.join("hello.txt"), "hi").unwrap();
+        std::fs::create_dir(ensured.join("subdir")).unwrap();
+        let list = list_files(&ensured).await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "hello.txt");
+        assert_eq!(list[0].size, 2);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn scratch_dir(tag: &str) -> PathBuf {

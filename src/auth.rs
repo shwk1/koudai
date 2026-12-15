@@ -339,4 +339,44 @@ mod tests {
         );
         assert_eq!(verify_same_origin(&ok), Ok(()));
     }
+
+    #[test]
+    fn load_or_init_persists_reuses_rotates_and_validates_codes() {
+        let dir = std::env::temp_dir().join(format!("koudai-auth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let a1 = AuthState::load_or_init(&dir, false, false).unwrap();
+        let tok1 = a1.session_token.clone();
+        assert!(tok1.len() >= 32, "token too short: {tok1}");
+
+        // Reuses persisted token when rotate=false
+        let a2 = AuthState::load_or_init(&dir, false, false).unwrap();
+        assert_eq!(a2.session_token, tok1);
+
+        // Rotates token when rotate=true
+        let a3 = AuthState::load_or_init(&dir, false, true).unwrap();
+        assert_ne!(a3.session_token, tok1);
+        assert!(a3.session_token.len() >= 32);
+
+        // Replaces corrupted short token file (< 32 chars)
+        std::fs::write(dir.join("session.token"), "short").unwrap();
+        let a4 = AuthState::load_or_init(&dir, false, false).unwrap();
+        assert_ne!(a4.session_token, "short");
+        assert!(a4.session_token.len() >= 32);
+
+        // Minting & current_pair_code format (XXXX-XXXX)
+        let c1 = a4.current_pair_code().unwrap();
+        assert_eq!(c1.len(), 9);
+        assert_eq!(c1.as_bytes()[4], b'-');
+        let c2 = a4.mint_pair_code().unwrap();
+        assert_eq!(c2.len(), 9);
+        assert_eq!(c2.as_bytes()[4], b'-');
+        assert_ne!(c1, c2);
+        assert_eq!(
+            a4.redeem_pair_code(&c2).as_deref(),
+            Ok(a4.session_token.as_str())
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
