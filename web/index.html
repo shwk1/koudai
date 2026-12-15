@@ -422,6 +422,11 @@
       ta.remove();
     }
 
+    // api() already shows the lock screen on 401; don't leave the rejection unhandled in handlers.
+    window.addEventListener('unhandledrejection', (e) => {
+      if (e.reason && e.reason.message === 'Unauthorized') e.preventDefault();
+    });
+
     async function api(path, opts = {}) {
       const res = await fetch(path, { credentials: 'same-origin', ...opts });
       if (res.status === 401) {
@@ -649,16 +654,8 @@
 
       try {
         const res = await api('/api/actions/' + encodeURIComponent(a.id) + '/stream', { method: 'POST' });
-        if (!res.ok || !res.body) {
-          const fb = await api('/api/actions/' + encodeURIComponent(a.id), { method: 'POST' });
-          const data = await fb.json();
-          const ok = !!data.ok;
-          btn.dataset.state = ok ? 'ok' : 'fail';
-          sub.textContent = ok ? `OK · ${data.duration_ms}ms` : `Failed · ${data.duration_ms}ms`;
-          setOutputMeta(`${ok ? 'OK' : 'FAIL'} · ${data.duration_ms}ms`, ok ? 'ok' : 'fail');
-          outEl.textContent = data.output || '(no output)';
-          return;
-        }
+        // /stream is always embedded in this binary: surface errors, don't re-run the action.
+        if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
 
         const reader = res.body.getReader();
         const dec = new TextDecoder();

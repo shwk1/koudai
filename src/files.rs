@@ -155,7 +155,7 @@ pub async fn upload_multipart(
         let safe_name = sanitize_filename(base)?;
 
         let mut nonce = [0u8; 4];
-        let _ = getrandom::getrandom(&mut nonce);
+        getrandom::getrandom(&mut nonce).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let tmp_name = format!(
             ".uploading-{:02x}{:02x}{:02x}{:02x}-{safe_name}",
             nonce[0], nonce[1], nonce[2], nonce[3]
