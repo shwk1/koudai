@@ -1,12 +1,13 @@
 use koudai::auth::AuthState;
 use koudai::clipboard::ClipboardBridge;
 use koudai::config::{self, Config};
+use koudai::doctor::{CODENAME, Doctor, detect_lan_ip, detect_tailscale_ip};
 use koudai::files::ensure_shared_dir;
 use koudai::{AppState, build_router, spawn_actions_reload};
 use qrcode::QrCode;
 use qrcode::render::unicode;
 use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
@@ -72,8 +73,6 @@ fn parse_args() -> Result<CliArgs, String> {
     }
     Ok(args)
 }
-
-const CODENAME: &str = "Kaze";
 
 fn print_help() {
     println!(
@@ -175,55 +174,9 @@ async fn main() {
     }
 
     if cli.doctor {
-        let shared = cfg.resolved_shared_dir();
-        let writable = ensure_shared_dir(&shared)
-            .and_then(|dir| {
-                let probe = dir.join(".koudai-doctor-probe");
-                std::fs::write(&probe, b"ok")
-                    .and_then(|_| std::fs::remove_file(&probe))
-                    .map_err(|e| e.to_string())
-            })
-            .is_ok();
-        let clip = ClipboardBridge::new(true);
-        println!(
-            "koudai {} \"{}\" doctor",
-            env!("CARGO_PKG_VERSION"),
-            CODENAME
-        );
-        println!("config:     {}", cli.config_path.display());
-        println!(
-            "shared dir: {} ({})",
-            shared.display(),
-            if writable {
-                "ok, writable"
-            } else {
-                "NOT writable"
-            }
-        );
-        println!("bind:       {}:{}", cfg.bind, cfg.port);
-        if let Some(lan) = detect_lan_ip() {
-            println!("lan url:    http://{lan}:{}", cfg.port);
-        }
-        if let Some(ts) = detect_tailscale_ip() {
-            println!("tailscale:  http://{ts}:{}", cfg.port);
-        }
-        println!("clipboard:  {}", clip.backend_name());
-        let missing: Vec<&str> = cfg
-            .actions
-            .iter()
-            .map(|a| a.program.as_str())
-            .filter(|prog| !koudai::actions::program_exists(prog))
-            .collect();
-        if missing.is_empty() {
-            println!("actions:    {} (all binaries found)", cfg.actions.len());
-        } else {
-            println!(
-                "actions:    {} (missing in PATH: {})",
-                cfg.actions.len(),
-                missing.join(", ")
-            );
-        }
-        if !writable {
+        let report = Doctor::collect(&cfg, &cli.config_path);
+        print!("{}", report.render());
+        if !report.shared_dir_writable {
             process::exit(1);
         }
         return;
@@ -370,31 +323,6 @@ async fn run_admin(config_path: PathBuf) {
 }
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-
-fn detect_lan_ip() -> Option<IpAddr> {
-    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.connect("1.1.1.1:80").ok()?;
-    match sock.local_addr().ok()?.ip() {
-        ip @ IpAddr::V4(_) => Some(ip),
-        IpAddr::V6(_) => None,
-    }
-}
-
-fn detect_tailscale_ip() -> Option<String> {
-    let out = process::Command::new("tailscale")
-        .args(["ip", "-4"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let ip = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .next()?
-        .trim()
-        .to_string();
-    if ip.is_empty() { None } else { Some(ip) }
-}
 
 /// Ctrl-C / SIGTERM listener. `systemctl --user stop/restart` sends SIGTERM, which without a
 /// handler kills the process before graceful shutdown (and the drop guards of in-flight

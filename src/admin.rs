@@ -19,6 +19,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use subtle::ConstantTimeEq;
 
+mod status;
+
 const ADMIN_HTML: &str = include_str!("../web/admin.html");
 const COOKIE: &str = "kd_admin";
 
@@ -51,6 +53,7 @@ pub fn router(config_path: PathBuf, port: u16) -> Result<(Router, String), Strin
     let api = Router::new()
         .route("/api/admin/actions", get(get_actions).put(put_actions))
         .route("/api/admin/test", post(post_test))
+        .route("/api/admin/status", get(status::get_status))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
