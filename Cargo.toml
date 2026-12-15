@@ -1,6 +1,6 @@
 [package]
 name = "koudai"
-version = "1.0.4"
+version = "1.1.0"
 edition = "2024"
 description = "Zero-App-Store mobile ↔ Linux companion over LAN/Tailscale: single Rust binary with embedded PWA for files, clipboard, and allowlisted actions"
 license = "MIT"
