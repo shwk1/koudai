@@ -50,6 +50,8 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -112,15 +114,39 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
             duration_ms: start.elapsed().as_millis() as u64,
             output: format!("wait error: {e}"),
         }),
-        Err(_) => Some(ActionRunResult {
-            id: action.id.clone(),
-            ok: false,
-            exit_code: None,
-            timed_out: true,
-            duration_ms: start.elapsed().as_millis() as u64,
-            output: format!("timed out after {}s", timeout.as_secs()),
-        }),
+        Err(_) => {
+            kill_tree(&mut child);
+            let _ = child.wait().await;
+            Some(ActionRunResult {
+                id: action.id.clone(),
+                ok: false,
+                exit_code: None,
+                timed_out: true,
+                duration_ms: start.elapsed().as_millis() as u64,
+                output: format!("timed out after {}s", timeout.as_secs()),
+            })
+        }
     }
+}
+
+#[cfg(unix)]
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+/// Kill the child and, on Unix, its whole process group (it leads its own group via
+/// `process_group(0)`), so background descendants don't outlive a timeout or disconnect.
+fn kill_tree(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok())
+        && pid > 1
+    {
+        // SAFETY: plain syscall; negative pid targets the group we created (pgid == pid).
+        unsafe {
+            kill(-pid, 9);
+        }
+    }
+    let _ = child.start_kill();
 }
 
 /// Cut `s` to at most `max_bytes`, backing off to a UTF-8 character boundary.
@@ -256,6 +282,8 @@ fn spawn_allowlisted_stream_with_heartbeat(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -300,18 +328,21 @@ fn spawn_allowlisted_stream_with_heartbeat(
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         heartbeat.tick().await; // consume immediate first tick
 
+        let deadline_timer = tokio::time::sleep_until(deadline);
+        tokio::pin!(deadline_timer);
+
         loop {
             tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => {
+                _ = &mut deadline_timer => {
                     timed_out = true;
-                    let _ = child.start_kill();
+                    kill_tree(&mut child);
                     let msg = format!("timed out after {}s", timeout.as_secs());
                     let _ = write_sse(&mut writer, "line", &serde_json::to_string(&msg).unwrap_or_default()).await;
                     break;
                 }
                 _ = heartbeat.tick() => {
                     if writer.write_all(b":\n\n").await.is_err() {
-                        let _ = child.start_kill();
+                        kill_tree(&mut child);
                         let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                         return;
                     }
@@ -330,7 +361,7 @@ fn spawn_allowlisted_stream_with_heartbeat(
                         continue;
                     }
                     if !write_sse(&mut writer, "line", &serde_json::to_string(&line).unwrap_or_default()).await {
-                        let _ = child.start_kill();
+                        kill_tree(&mut child);
                         let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                         return;
                     }
@@ -667,5 +698,93 @@ mod tests {
             exited,
             "silent child (pid {pid}) should be killed after disconnect"
         );
+    }
+
+    /// Starts `sh` that forks a background `sleep` descendant and records its PID.
+    #[cfg(unix)]
+    fn bg_action(tag: &str, timeout_secs: u64) -> (Vec<ActionConfig>, std::path::PathBuf) {
+        let pid_file =
+            std::env::temp_dir().join(format!("koudai-test-{tag}-{}.pid", std::process::id()));
+        let _ = std::fs::remove_file(&pid_file);
+        let actions = vec![ActionConfig {
+            id: "bg".into(),
+            label: "Bg".into(),
+            program: "sh".into(),
+            args: vec![
+                "-c".into(),
+                format!("sleep 30 & echo $! > {}; wait", pid_file.display()),
+            ],
+            timeout_secs,
+            confirm: false,
+            group: None,
+        }];
+        (actions, pid_file)
+    }
+
+    #[cfg(unix)]
+    async fn read_pid(pid_file: &std::path::Path) -> i32 {
+        for _ in 0..80 {
+            if let Ok(raw) = std::fs::read_to_string(pid_file)
+                && let Ok(p) = raw.trim().parse::<i32>()
+            {
+                let _ = std::fs::remove_file(pid_file);
+                return p;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("descendant should write its PID");
+    }
+
+    #[cfg(unix)]
+    async fn assert_dies(pid: i32) {
+        for _ in 0..80 {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !alive {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+        panic!("background descendant {pid} outlived its action");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stream_disconnect_kills_background_descendant() {
+        let (actions, pid_file) = bg_action("disc", 30);
+        let reader =
+            spawn_allowlisted_stream_with_heartbeat(&actions, "bg", Duration::from_millis(50))
+                .unwrap();
+        let pid = read_pid(&pid_file).await;
+        drop(reader);
+        assert_dies(pid).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stream_timeout_kills_background_descendant() {
+        let (actions, pid_file) = bg_action("tmo", 1);
+        let mut reader = spawn_allowlisted_stream(&actions, "bg").unwrap();
+        let pid = read_pid(&pid_file).await;
+        let mut body = String::new();
+        reader.read_to_string(&mut body).await.unwrap();
+        assert!(body.contains("\"timed_out\":true"), "{body}");
+        assert_dies(pid).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_allowlisted_timeout_kills_background_descendant() {
+        let (actions, pid_file) = bg_action("run", 1);
+        let res = run_allowlisted(&actions, "bg").await.unwrap();
+        assert!(res.timed_out);
+        assert_dies(read_pid(&pid_file).await).await;
     }
 }
