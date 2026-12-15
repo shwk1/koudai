@@ -1,4 +1,4 @@
-# Koudai (口袋) — `v1.1.1 "Sora"`
+# Koudai (口袋) — `v1.1.1 "Kaze"`
 
 **Your phone as a remote control for your Linux box — no App Store, no Node, no cloud.**
 

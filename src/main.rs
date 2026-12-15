@@ -73,7 +73,7 @@ fn parse_args() -> Result<CliArgs, String> {
     Ok(args)
 }
 
-const CODENAME: &str = "Sora";
+const CODENAME: &str = "Kaze";
 
 fn print_help() {
     println!(
