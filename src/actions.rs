@@ -54,7 +54,7 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
     cmd.process_group(0);
 
     let mut child = match cmd.spawn() {
-        Ok(c) => c,
+        Ok(c) => ChildGuard::new(c),
         Err(e) => {
             return Some(ActionRunResult {
                 id: action.id.clone(),
@@ -115,7 +115,7 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
             output: format!("wait error: {e}"),
         }),
         Err(_) => {
-            kill_tree(&mut child);
+            child.kill_tree();
             let _ = child.wait().await;
             Some(ActionRunResult {
                 id: action.id.clone(),
@@ -147,6 +147,55 @@ fn kill_tree(child: &mut tokio::process::Child) {
         }
     }
     let _ = child.start_kill();
+}
+
+/// Owns a spawned child and kills its whole process group on `Drop` unless it was already
+/// waited. `kill_on_drop` alone only SIGKILLs the direct pid, so a cancelled request future
+/// (client abort, shutdown) would leave background descendants alive.
+struct ChildGuard {
+    child: tokio::process::Child,
+    reaped: bool,
+}
+
+impl ChildGuard {
+    fn new(child: tokio::process::Child) -> Self {
+        Self {
+            child,
+            reaped: false,
+        }
+    }
+
+    fn kill_tree(&mut self) {
+        kill_tree(&mut self.child);
+    }
+
+    async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let status = self.child.wait().await;
+        self.reaped |= status.is_ok();
+        status
+    }
+}
+
+impl std::ops::Deref for ChildGuard {
+    type Target = tokio::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.child
+    }
+}
+
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.child
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        // A reaped pid may be reused, so never signal its group after a successful wait.
+        if !self.reaped {
+            kill_tree(&mut self.child);
+        }
+    }
 }
 
 /// Cut `s` to at most `max_bytes`, backing off to a UTF-8 character boundary.
@@ -286,7 +335,7 @@ fn spawn_allowlisted_stream_with_heartbeat(
         cmd.process_group(0);
 
         let mut child = match cmd.spawn() {
-            Ok(c) => c,
+            Ok(c) => ChildGuard::new(c),
             Err(e) => {
                 let msg = format!("failed to spawn {}: {e}", action.program);
                 let _ = write_sse(
@@ -335,14 +384,14 @@ fn spawn_allowlisted_stream_with_heartbeat(
             tokio::select! {
                 _ = &mut deadline_timer => {
                     timed_out = true;
-                    kill_tree(&mut child);
+                    child.kill_tree();
                     let msg = format!("timed out after {}s", timeout.as_secs());
                     let _ = write_sse(&mut writer, "line", &serde_json::to_string(&msg).unwrap_or_default()).await;
                     break;
                 }
                 _ = heartbeat.tick() => {
                     if writer.write_all(b":\n\n").await.is_err() {
-                        kill_tree(&mut child);
+                        child.kill_tree();
                         let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                         return;
                     }
@@ -361,7 +410,7 @@ fn spawn_allowlisted_stream_with_heartbeat(
                         continue;
                     }
                     if !write_sse(&mut writer, "line", &serde_json::to_string(&line).unwrap_or_default()).await {
-                        kill_tree(&mut child);
+                        child.kill_tree();
                         let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                         return;
                     }
@@ -436,6 +485,56 @@ mod tests {
         assert!(res.output.starts_with("1\n2\n3\n"));
         assert!(res.output.ends_with("\n...[truncated]"));
         assert!(res.output.len() <= MAX_OUTPUT_BYTES + "\n...[truncated]".len());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_run_allowlisted_mid_flight_kills_background_descendant() {
+        let pidfile = std::env::temp_dir().join(format!("koudai-guard-{}", std::process::id()));
+        let _ = std::fs::remove_file(&pidfile);
+        // The background `sleep` inherits our pipes, so the future stays pending until cancelled.
+        let script = format!("sleep 300 & echo $! > '{}'; wait", pidfile.display());
+        let actions = vec![ActionConfig {
+            id: "bg".to_string(),
+            label: "Bg".to_string(),
+            program: "sh".to_string(),
+            args: vec!["-c".to_string(), script],
+            timeout_secs: 60,
+            confirm: false,
+            group: None,
+        }];
+        let cancelled =
+            tokio::time::timeout(Duration::from_millis(600), run_allowlisted(&actions, "bg")).await;
+        assert!(
+            cancelled.is_err(),
+            "future must still be pending when dropped"
+        );
+        let pid: u32 = std::fs::read_to_string(&pidfile)
+            .expect("script wrote the descendant pid")
+            .trim()
+            .parse()
+            .unwrap();
+        let _ = std::fs::remove_file(&pidfile);
+        // Gone, or a zombie waiting for its reaper, both mean it was killed.
+        let dead = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map(|s| {
+                    s.rsplit(')')
+                        .next()
+                        .unwrap_or("")
+                        .trim_start()
+                        .starts_with('Z')
+                })
+                .unwrap_or(true)
+        };
+        for _ in 0..50 {
+            if dead() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        unsafe { kill(-(pid as i32), 9) };
+        panic!("background descendant {pid} survived cancellation");
     }
 
     #[test]
