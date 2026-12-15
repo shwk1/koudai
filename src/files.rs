@@ -73,7 +73,8 @@ pub async fn list_files(root: &Path) -> Result<Vec<FileEntry>, StatusCode> {
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     {
-        let Ok(meta) = item.metadata().await else {
+        // Never follow a symlink: its target may sit outside `root`.
+        let Ok(meta) = fs::symlink_metadata(item.path()).await else {
             continue;
         };
         if !meta.is_file() {
@@ -105,6 +106,24 @@ pub async fn list_files(root: &Path) -> Result<Vec<FileEntry>, StatusCode> {
 
 /// The route's body limit trips before our per-file counter, so surface it as 413;
 /// every other multipart failure stays a plain 400 (never leak 5xx for client input).
+/// Removes an upload's temp file when dropped, so a failed or abandoned upload (client
+/// disconnect drops the handler future mid-`chunk()`) leaves no hidden file behind.
+struct TempFileGuard(Option<PathBuf>);
+
+impl TempFileGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 fn multipart_status(err: &MultipartError) -> StatusCode {
     if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
         StatusCode::PAYLOAD_TOO_LARGE
@@ -139,6 +158,7 @@ pub async fn upload_multipart(
             nonce[0], nonce[1], nonce[2], nonce[3]
         );
         let tmp_path = root.join(tmp_name);
+        let mut guard = TempFileGuard(Some(tmp_path.clone()));
 
         let mut file = fs::File::create(&tmp_path)
             .await
@@ -150,22 +170,14 @@ pub async fn upload_multipart(
                 Ok(Some(chunk)) => {
                     written = written.saturating_add(chunk.len());
                     if written > max_bytes {
-                        drop(file);
-                        let _ = fs::remove_file(&tmp_path).await;
                         return Err(StatusCode::PAYLOAD_TOO_LARGE);
                     }
                     if file.write_all(&chunk).await.is_err() {
-                        drop(file);
-                        let _ = fs::remove_file(&tmp_path).await;
                         return Err(StatusCode::INTERNAL_SERVER_ERROR);
                     }
                 }
                 Ok(None) => break,
-                Err(e) => {
-                    drop(file);
-                    let _ = fs::remove_file(&tmp_path).await;
-                    return Err(multipart_status(&e));
-                }
+                Err(e) => return Err(multipart_status(&e)),
             }
         }
 
@@ -174,7 +186,10 @@ pub async fn upload_multipart(
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         drop(file);
 
-        let final_path = commit_unique(root, &tmp_path, &safe_name).await?;
+        // commit_unique always consumes tmp_path once it returns.
+        let committed = commit_unique(root, &tmp_path, &safe_name).await;
+        guard.disarm();
+        let final_path = committed?;
 
         let meta = fs::metadata(&final_path)
             .await
@@ -369,6 +384,59 @@ mod tests {
         assert_eq!(list[0].name, "hello.txt");
         assert_eq!(list[0].size, 2);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn list_files_skips_symlinks_without_following_them() {
+        let root = scratch_dir("list-symlink");
+        let outside = scratch_dir("list-symlink-target");
+        std::fs::write(outside.join("secret.txt"), "out of tree").unwrap();
+        std::fs::write(root.join("real.txt"), "in").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+
+        let names: Vec<_> = list_files(&root)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["real.txt"]);
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[tokio::test]
+    async fn aborted_upload_leaves_no_temp_file() {
+        use axum::extract::FromRequest;
+        let root = scratch_dir("upload-abort");
+        // The client sends headers and part of the body, then stalls: the writer stays open.
+        let (mut client, server) = tokio::io::duplex(1024);
+        client
+            .write_all(b"--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\npartial")
+            .await
+            .unwrap();
+        let req = axum::http::Request::builder()
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=B")
+            .body(Body::from_stream(ReaderStream::new(server)))
+            .unwrap();
+        let multipart = Multipart::from_request(req, &()).await.unwrap();
+
+        // Dropping the future mid-upload is what a client disconnect does to the handler.
+        let upload = upload_multipart(&root, multipart, 1 << 20);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), upload)
+                .await
+                .is_err()
+        );
+
+        let left: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(left.is_empty(), "leftover files: {left:?}");
+        drop(client);
         let _ = std::fs::remove_dir_all(&root);
     }
 
