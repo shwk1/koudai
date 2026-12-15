@@ -23,6 +23,8 @@ pub struct ActionConfig {
     pub timeout_secs: u64,
     #[serde(default)]
     pub confirm: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 fn default_timeout_secs() -> u64 {
@@ -44,6 +46,7 @@ impl Default for Config {
                     args: vec![],
                     timeout_secs: 5,
                     confirm: false,
+                    group: None,
                 },
                 ActionConfig {
                     id: "disk".to_string(),
@@ -52,6 +55,7 @@ impl Default for Config {
                     args: vec!["-h".to_string(), "--output=target,pcent,avail".to_string()],
                     timeout_secs: 5,
                     confirm: false,
+                    group: None,
                 },
                 ActionConfig {
                     id: "memory".to_string(),
@@ -60,6 +64,7 @@ impl Default for Config {
                     args: vec!["-h".to_string()],
                     timeout_secs: 5,
                     confirm: false,
+                    group: None,
                 },
             ],
         }

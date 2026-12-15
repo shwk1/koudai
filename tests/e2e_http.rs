@@ -87,6 +87,7 @@ async fn e2e_auth_files_clipboard_actions_and_security_boundaries() {
             args: vec!["hello-deck".to_string()],
             timeout_secs: 5,
             confirm: false,
+            group: None,
         }],
         ..Config::default()
     };

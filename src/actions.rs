@@ -13,6 +13,8 @@ pub struct ActionSummary {
     pub id: String,
     pub label: String,
     pub confirm: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -32,6 +34,7 @@ pub fn list_summaries(actions: &[ActionConfig]) -> Vec<ActionSummary> {
             id: a.id.clone(),
             label: a.label.clone(),
             confirm: a.confirm,
+            group: a.group.clone(),
         })
         .collect()
 }
@@ -269,6 +272,7 @@ mod tests {
             args: vec!["hello".to_string()],
             timeout_secs: 5,
             confirm: false,
+            group: Some("System".to_string()),
         }];
         assert!(run_allowlisted(&actions, "rm-rf").await.is_none());
         let res = run_allowlisted(&actions, "echo-ok").await.unwrap();

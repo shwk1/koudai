@@ -92,6 +92,17 @@
       padding: 10px 16px; border-radius: 999px; font-size: 14px; z-index: 50; box-shadow: 0 6px 24px rgba(0,0,0,.45);
     }
     .muted { color: var(--muted); font-size: 13px; }
+    .deck-group-title {
+      font-size: 12px; text-transform: uppercase; letter-spacing: .6px;
+      color: var(--muted); margin: 14px 0 8px 2px; font-weight: 700;
+    }
+    .deck-group-title:first-child { margin-top: 0; }
+    .progress-wrap { margin-top: 10px; }
+    .progress-track {
+      width: 100%; height: 8px; background: #090c10; border: 1px solid var(--border);
+      border-radius: 999px; overflow: hidden;
+    }
+    .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width .12s linear; }
   </style>
 </head>
 <body>
@@ -134,7 +145,7 @@
     </div>
 
     <section id="tab-deck">
-      <div id="deck-grid" class="grid"></div>
+      <div id="deck-grid"></div>
       <div id="deck-output-wrap" class="card hidden" style="margin-top:12px;">
         <div class="row" style="justify-content:space-between;margin-top:0;">
           <strong id="deck-output-title">Output</strong>
@@ -154,12 +165,20 @@
           <input id="file-input" type="file" multiple style="flex:1;">
           <button id="btn-upload" class="primary">Upload</button>
         </div>
+        <div id="upload-progress-wrap" class="progress-wrap hidden">
+          <div class="row" style="margin-top:0;margin-bottom:4px;justify-content:space-between;">
+            <span class="muted">Uploading...</span>
+            <span id="upload-progress-label" class="muted">0%</span>
+          </div>
+          <div class="progress-track"><div id="upload-progress-fill" class="progress-fill"></div></div>
+        </div>
       </div>
       <div class="card">
         <div class="row" style="margin-top:0;justify-content:space-between;">
           <strong>Shared folder</strong>
           <button id="btn-refresh-files" class="small">Refresh</button>
         </div>
+        <input id="file-filter" type="text" placeholder="Filter files..." autocomplete="off" style="margin-top:10px;">
         <div id="files-list" style="margin-top:8px;"></div>
       </div>
     </section>
@@ -278,22 +297,46 @@
       }
     });
 
+    function makeDeckBtn(a) {
+      const btn = document.createElement('button');
+      btn.className = 'deck-btn';
+      btn.innerHTML = `<span></span><small>${a.confirm ? 'Requires confirmation' : 'Tap to run'}</small>`;
+      btn.querySelector('span').textContent = a.label;
+      btn.addEventListener('click', () => runAction(a));
+      return btn;
+    }
+
     async function loadDeck() {
       const res = await api('/api/actions');
       const actions = await res.json();
-      const grid = $('deck-grid');
-      grid.innerHTML = '';
+      const container = $('deck-grid');
+      container.innerHTML = '';
       if (!actions.length) {
-        grid.innerHTML = '<div class="card muted">No actions configured in config.toml.</div>';
+        container.innerHTML = '<div class="card muted">No actions configured in config.toml.</div>';
         return;
       }
+      const hasGroups = actions.some((a) => a.group && a.group.trim());
+      if (!hasGroups) {
+        const grid = document.createElement('div');
+        grid.className = 'grid';
+        for (const a of actions) grid.appendChild(makeDeckBtn(a));
+        container.appendChild(grid);
+        return;
+      }
+      const groups = new Map();
       for (const a of actions) {
-        const btn = document.createElement('button');
-        btn.className = 'deck-btn';
-        btn.innerHTML = `<span></span><small>${a.confirm ? 'Requires confirmation' : 'Tap to run'}</small>`;
-        btn.querySelector('span').textContent = a.label;
-        btn.addEventListener('click', () => runAction(a));
-        grid.appendChild(btn);
+        const key = (a.group && a.group.trim()) ? a.group.trim() : 'General';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(a);
+      }
+      for (const [name, items] of groups.entries()) {
+        const title = document.createElement('div');
+        title.className = 'deck-group-title';
+        title.textContent = name;
+        const grid = document.createElement('div');
+        grid.className = 'grid';
+        for (const a of items) grid.appendChild(makeDeckBtn(a));
+        container.append(title, grid);
       }
     }
 
@@ -360,13 +403,15 @@
       return (n / 1048576).toFixed(1) + ' MB';
     }
 
-    async function loadFiles() {
-      const res = await api('/api/files');
-      const files = await res.json();
+    let cachedFiles = [];
+
+    function renderFiles() {
+      const q = ($('file-filter').value || '').trim().toLowerCase();
+      const files = q ? cachedFiles.filter((f) => f.name.toLowerCase().includes(q)) : cachedFiles;
       const list = $('files-list');
       list.innerHTML = '';
       if (!files.length) {
-        list.innerHTML = '<div class="muted">Folder is empty.</div>';
+        list.innerHTML = `<div class="muted">${cachedFiles.length ? 'No matching files.' : 'Folder is empty.'}</div>`;
         return;
       }
       for (const f of files) {
@@ -401,26 +446,56 @@
       }
     }
 
+    async function loadFiles() {
+      const res = await api('/api/files');
+      cachedFiles = await res.json();
+      renderFiles();
+    }
+
+    $('file-filter').addEventListener('input', renderFiles);
     $('btn-refresh-files').addEventListener('click', loadFiles);
 
-    $('btn-upload').addEventListener('click', async () => {
+    $('btn-upload').addEventListener('click', () => {
       const input = $('file-input');
       if (!input.files.length) { toast('Pick a file first'); return; }
       const fd = new FormData();
       for (const f of input.files) fd.append('file', f, f.name);
       $('btn-upload').disabled = true;
-      try {
-        const res = await api('/api/files', { method: 'POST', body: fd });
-        if (res.ok) {
+      const wrap = $('upload-progress-wrap');
+      const fill = $('upload-progress-fill');
+      const label = $('upload-progress-label');
+      fill.style.width = '0%';
+      label.textContent = '0%';
+      wrap.classList.remove('hidden');
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/files');
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) {
+          const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+          fill.style.width = pct + '%';
+          label.textContent = pct + '%';
+        }
+      };
+      xhr.onload = async () => {
+        $('btn-upload').disabled = false;
+        wrap.classList.add('hidden');
+        if (xhr.status === 401) { showLocked(); return; }
+        if (xhr.status >= 200 && xhr.status < 300) {
           input.value = '';
           toast('Uploaded');
           await loadFiles();
         } else {
-          toast('Upload failed (' + res.status + ')');
+          toast('Upload failed (' + xhr.status + ')');
         }
-      } finally {
+      };
+      xhr.onerror = () => {
         $('btn-upload').disabled = false;
-      }
+        wrap.classList.add('hidden');
+        toast('Upload network error');
+      };
+      xhr.send(fd);
     });
 
     async function pullClip() {
