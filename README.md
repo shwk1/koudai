@@ -41,6 +41,11 @@ Real captures from iPhone Safari (installed as a PWA) and the pairing CLI. IPs, 
 - **Live output over SSE** (`POST /api/actions/{id}/stream`): long-running actions stream `stdout`/`stderr` into the PWA as they happen.
 - **Groups:** set `group = "..."` on an action to organise the Deck into sections.
 
+### Deck editor (`koudai admin`)
+- Run `koudai admin` **on the PC**: it prints a one-time `http://127.0.0.1:<port>/login?token=…` URL. In the browser you can add, edit, reorder and test buttons, starting from ready-made templates (volume, brightness, lock, suspend…).
+- Saving rewrites the `[[actions]]` of `config.toml` (a `.bak` copy is kept) and the running server applies it within ~2 s, **no restart**. `bind`, `port` and `shared_dir` still need one.
+- Your phone can only run the buttons that exist; it can never create or edit them. The panel is a separate local process, not reachable through the phone's session or `tailscale serve` (see [ADR 0003](docs/adr/0003-local-admin-panel.md)).
+
 ### Files
 - Upload from the phone with a **progress bar**; uploads are streamed to disk (temp file + atomic rename, unique names on collision).
 - List, **filter**, download and delete files inside `shared_dir` only (default `~/Koudai`).
@@ -194,6 +199,7 @@ USAGE:
   koudai [OPTIONS]
   koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
   koudai doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
+  koudai admin [OPTIONS]    Local web panel (127.0.0.1 only) to edit the Deck's buttons
 
 OPTIONS:
   --config <PATH>   Path to config.toml (default: ~/.config/koudai/config.toml)

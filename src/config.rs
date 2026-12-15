@@ -140,6 +140,74 @@ pub fn load_or_create(path: &Path) -> Result<Config, String> {
         .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))
 }
 
+const MAX_ACTION_TIMEOUT_SECS: u64 = 300; // run_allowlisted clamps to this anyway
+
+/// Rules every action must meet before the file is written or a reload is accepted.
+pub fn validate_actions(actions: &[ActionConfig]) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for a in actions {
+        let ok_id = !a.id.is_empty()
+            && a.id.len() <= 64
+            && a.id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+        if !ok_id {
+            return Err(format!("id {:?}: use 1-64 chars of a-z, 0-9, - or _", a.id));
+        }
+        if !seen.insert(a.id.as_str()) {
+            return Err(format!("id {:?} is duplicated", a.id));
+        }
+        if a.label.trim().is_empty() || a.program.trim().is_empty() {
+            return Err(format!("{}: label and program cannot be empty", a.id));
+        }
+        if !(1..=MAX_ACTION_TIMEOUT_SECS).contains(&a.timeout_secs) {
+            return Err(format!(
+                "{}: timeout_secs must be 1-{MAX_ACTION_TIMEOUT_SECS}",
+                a.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Parse `path` and return its validated actions (used by hot reload).
+pub fn load_actions(path: &Path) -> Result<Vec<ActionConfig>, String> {
+    let content = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
+    let cfg: Config =
+        toml::from_str(&content).map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?;
+    validate_actions(&cfg.actions)?;
+    Ok(cfg.actions)
+}
+
+/// Replace the `[[actions]]` tables of `path`, keeping everything before the first one
+/// (bind, port, comments) verbatim. The old file is kept as `<path>.bak`; comments placed
+/// between actions are not preserved (shortcut: no `toml_edit` dependency for a few lines).
+pub fn save_actions(path: &Path, actions: &[ActionConfig]) -> Result<(), String> {
+    validate_actions(actions)?;
+    let old = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
+    let header = old
+        .lines()
+        .take_while(|l| l.trim() != "[[actions]]")
+        .collect::<Vec<_>>()
+        .join("\n");
+    #[derive(Serialize)]
+    struct Out<'a> {
+        actions: &'a [ActionConfig],
+    }
+    let body = toml::to_string_pretty(&Out { actions })
+        .map_err(|e| format!("failed to serialize actions: {e}"))?;
+    let new = format!("{}\n\n{body}", header.trim_end());
+    // Self-check: never write something the server would refuse to start with.
+    toml::from_str::<Config>(&new).map_err(|e| format!("refusing to write invalid config: {e}"))?;
+    let bak = PathBuf::from(format!("{}.bak", path.display()));
+    fs::copy(path, &bak).map_err(|e| format!("failed to back up config: {e}"))?;
+    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
+    fs::write(&tmp, new).map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("failed to replace config: {e}"))
+}
+
 /// `--init-config`: write the defaults only if `path` does not exist. Returns whether it wrote.
 /// Never replaces an existing file (it holds the user's action allowlist).
 pub fn init_config(path: &Path) -> Result<bool, String> {
@@ -172,6 +240,48 @@ mod tests {
         assert_eq!(parsed.port, 9876);
         assert_eq!(parsed.actions.len(), 3);
         assert_eq!(parsed.actions[0].id, "uptime");
+    }
+
+    #[test]
+    fn save_actions_keeps_header_backs_up_and_validates() {
+        let dir = std::env::temp_dir().join(format!("koudai-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.toml");
+        let raw = "# my header\nbind = \"127.0.0.1\"\nport = 1234\nshared_dir = \"/tmp\"\nmax_upload_mb = 5\n\n[[actions]]\nid = \"old\"\nlabel = \"Old\"\nprogram = \"true\"\n";
+        std::fs::write(&p, raw).unwrap();
+        let act = |id: &str, t| ActionConfig {
+            id: id.into(),
+            label: "L".into(),
+            program: "true".into(),
+            args: vec![],
+            timeout_secs: t,
+            confirm: false,
+            group: None,
+        };
+
+        assert!(save_actions(&p, &[act("Bad Id", 5)]).is_err());
+        assert!(save_actions(&p, &[act("a", 5), act("a", 5)]).is_err());
+        assert!(save_actions(&p, &[act("a", 0)]).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            raw,
+            "rejects write nothing"
+        );
+
+        save_actions(&p, &[act("new-1", 5)]).unwrap();
+        let after = std::fs::read_to_string(&p).unwrap();
+        assert!(after.starts_with("# my header\nbind"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.toml.bak")).unwrap(),
+            raw
+        );
+        let ids: Vec<_> = load_actions(&p)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(ids, ["new-1"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

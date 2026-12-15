@@ -53,12 +53,12 @@ async fn harness(max_upload_mb: usize) -> Harness {
     // Ephemeral auth: token lives in memory only; obtain it by redeeming the pair code.
     let auth = AuthState::load_or_init(&shared, true, false).unwrap();
     let code = auth.current_pair_code().unwrap();
-    let state = Arc::new(AppState {
-        config: cfg,
-        shared_dir: shared.clone(),
+    let state = Arc::new(AppState::new(
+        cfg,
+        shared.clone(),
         auth,
-        clipboard: ClipboardBridge::new(false),
-    });
+        ClipboardBridge::new(false),
+    ));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let app = build_router(state);
