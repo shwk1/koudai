@@ -2,7 +2,7 @@ use crate::config::ActionConfig;
 use serde::Serialize;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
@@ -129,6 +129,34 @@ async fn write_sse(writer: &mut DuplexStream, event: &str, data: &str) -> bool {
     writer.write_all(frame.as_bytes()).await.is_ok() && writer.flush().await.is_ok()
 }
 
+/// Forward each output line, decoding lossily: `lines()` stops at the first invalid UTF-8
+/// byte, which silently dropped the rest of the output and SIGPIPE'd chatty children.
+async fn forward_lines<R: AsyncRead + Unpin>(pipe: R, tx: mpsc::Sender<String>) {
+    let mut reader = BufReader::new(pipe);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if buf.last() == Some(&b'\n') {
+                    buf.pop();
+                    if buf.last() == Some(&b'\r') {
+                        buf.pop();
+                    }
+                }
+                if tx
+                    .send(String::from_utf8_lossy(&buf).into_owned())
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 pub fn spawn_allowlisted_stream(actions: &[ActionConfig], id: &str) -> Option<DuplexStream> {
     let action = actions.iter().find(|a| a.id == id)?.clone();
     let (mut writer, reader) = tokio::io::duplex(8192);
@@ -174,26 +202,10 @@ pub fn spawn_allowlisted_stream(actions: &[ActionConfig], id: &str) -> Option<Du
 
         let (tx, mut rx) = mpsc::channel::<String>(64);
         if let Some(stdout) = child.stdout.take() {
-            let tx_out = tx.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if tx_out.send(line).await.is_err() {
-                        break;
-                    }
-                }
-            });
+            tokio::spawn(forward_lines(stdout, tx.clone()));
         }
         if let Some(stderr) = child.stderr.take() {
-            let tx_err = tx.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if tx_err.send(line).await.is_err() {
-                        break;
-                    }
-                }
-            });
+            tokio::spawn(forward_lines(stderr, tx.clone()));
         }
         drop(tx);
 
@@ -278,5 +290,26 @@ mod tests {
         let res = run_allowlisted(&actions, "echo-ok").await.unwrap();
         assert!(res.ok);
         assert_eq!(res.output.trim(), "hello");
+    }
+
+    #[tokio::test]
+    async fn stream_keeps_output_after_invalid_utf8() {
+        use tokio::io::AsyncReadExt;
+        let actions = vec![ActionConfig {
+            id: "bad-utf8".to_string(),
+            label: "Bad UTF-8".to_string(),
+            program: "printf".to_string(),
+            args: vec!["before\\n\\377\\nafter\\n".to_string()],
+            timeout_secs: 5,
+            confirm: false,
+            group: None,
+        }];
+        let mut reader = spawn_allowlisted_stream(&actions, "bad-utf8").unwrap();
+        let mut body = String::new();
+        reader.read_to_string(&mut body).await.unwrap();
+        assert!(body.contains("data: \"before\""), "{body}");
+        assert!(body.contains("data: \"\u{fffd}\""), "{body}");
+        assert!(body.contains("data: \"after\""), "{body}");
+        assert!(body.contains("\"ok\":true"), "{body}");
     }
 }
