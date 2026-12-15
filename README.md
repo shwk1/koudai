@@ -1,42 +1,159 @@
 # pocket-deck
 
-Zero-App-Store mobile ↔ Linux companion over LAN/Tailscale: a single Rust binary (~2.1 MB) serving an embedded PWA for **allowlisted commands**, **bidirectional file transfer**, and **Wayland clipboard sync**.
+**Your phone as a remote control for your Linux box — no App Store, no Node, no cloud.**
 
-## Features (v0.1)
+`pocket-deck` is a single Rust binary (~2.3 MB, `axum` + `tokio`) that serves an embedded Progressive Web App over your LAN or Tailscale tailnet. Pair your phone once by scanning a QR code, add the page to your home screen, and you get:
 
-- **Deck (allowlisted actions):** Run predefined commands from `config.toml` (`program` + `args` array, no shell interpolation), with per-action timeout and output cap.
-- **Files:** Upload from phone (streamed multipart with atomic temp rename and unique naming), list, download, and delete inside a confined `shared_dir` (traversal/dotfile protection).
-- **Clipboard:** Pull and push text between your phone and Linux Wayland clipboard (`wl-copy` / `wl-paste`, with in-memory fallback when headless).
-- **Zero-trust LAN/Tailscale pairing:** Every request requires a session token (`HttpOnly; SameSite=Strict` cookie or `Authorization: Bearer`), paired via a one-time QR code / `XXXX-XXXX` code with brute-force lockout and same-origin checks on mutations.
+- a **Deck** of one-tap buttons that run *allowlisted* commands, with live output,
+- **two-way file transfer** with a confined shared folder,
+- **clipboard sync** between phone and desktop,
+- a tiny **status bar** with load, RAM and (optionally) GPU usage.
 
-## Quick start
+Why it's different:
+
+- **Zero App Store.** Works on iOS and Android through *Add to Home Screen*. No developer account, no store review.
+- **Zero JS toolchain.** The UI (`web/`) is plain HTML/CSS/JS embedded with `include_str!`. No Node, no npm, no bundler, no CDN.
+- **Zero trust in the network.** Sharing a Wi-Fi or a tailnet with other people is fine: every API call requires your paired session token, and actions can only run what you listed in `config.toml` — never a shell string.
+
+## Screenshots
+
+Real captures from iPhone Safari (installed as a PWA) and the pairing CLI. IPs, pairing code and QR are redacted.
+
+| Deck | Action output | Files | Clipboard |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/deck.webp" alt="Deck tab with allowlisted action buttons" width="200"> | <img src="docs/screenshots/deck-action-output.webp" alt="Deck tab showing streamed action output" width="200"> | <img src="docs/screenshots/files.webp" alt="Files tab with upload, filter and file list" width="200"> | <img src="docs/screenshots/clipboard.webp" alt="Clipboard tab to pull and push text" width="200"> |
+
+`pocket-deck pair` minting a fresh one-time code from the running server:
+
+<img src="docs/screenshots/pair-terminal.webp" alt="Terminal output of pocket-deck pair with redacted code, URLs and QR" width="420">
+
+## Features
+
+### Pairing & security
+- **One-time QR pairing.** On startup the server prints a pairing URL, an `XXXX-XXXX` code and a terminal QR. Scanning it sets an `HttpOnly; SameSite=Strict` session cookie (`Secure` when served over HTTPS).
+- **`pocket-deck pair`** asks the running server for a fresh code (valid **120 s**) to pair another device, without restarting. The PWA's **+ Device** button does the same.
+- **Brute-force lockout:** 5 failed pairing attempts lock pairing for 60 s.
+- **Persistent or ephemeral sessions:** the 256-bit session token lives in `~/.local/state/pocket-deck/session.token` (`0600`). Use `--ephemeral` to keep it in RAM only, or `--rotate-token` to log out every paired device.
+
+### Deck (allowlisted actions)
+- Buttons are declared in `config.toml` as `program` + `args` and executed with `Command::new(program).args(args)`. There is no shell, so no interpolation or injection.
+- Per-action `timeout_secs`, optional `confirm = true` prompt, and a 64 KiB output cap.
+- **Live output over SSE** (`POST /api/actions/{id}/stream`): long-running actions stream `stdout`/`stderr` into the PWA as they happen.
+- **Groups:** set `group = "..."` on an action to organise the Deck into sections.
+
+### Files
+- Upload from the phone with a **progress bar**; uploads are streamed to disk (temp file + atomic rename, unique names on collision).
+- List, **filter**, download and delete files inside `shared_dir` only (default `~/PocketDeck`).
+- Uploads are capped by `max_upload_mb`.
+
+### Clipboard
+- Pull from / push to the desktop clipboard. The backend is detected automatically:
+
+  | Environment | Tools used |
+  | :--- | :--- |
+  | Wayland | `wl-copy` / `wl-paste` |
+  | X11 | `xclip`, or `xsel` as fallback |
+  | macOS | `pbcopy` / `pbpaste` |
+  | Headless / none found | in-memory clipboard |
+
+### Telemetry
+- `GET /api/status` returns 1-minute load average and RAM usage (from `/proc`), plus GPU name, utilization and VRAM when `nvidia-smi` is available. The PWA shows it in a small header bar. No agent, no daemon, nothing extra to install.
+
+### Offline-ready PWA
+- A Service Worker (`web/sw.js`) caches the app shell so the PWA opens instantly, and a badge shows whether the server is reachable.
+- Service Workers need a secure context (HTTPS or `localhost`). Over plain `http://<lan-ip>` the app still works, just without offline caching. See [HTTPS with `tailscale serve`](#https-with-tailscale-serve).
+
+## Architecture
+
+The design is recorded in two ADRs: [ADR 0001 — single binary with embedded PWA](docs/adr/0001-single-binary-embedded-pwa.md) and [ADR 0002 — zero-trust LAN pairing and allowlisted commands](docs/adr/0002-zero-trust-lan-pairing.md).
+
+```mermaid
+flowchart LR
+    subgraph Phone["Phone (iOS / Android)"]
+        PWA["PWA<br/>index.html + sw.js<br/>(Add to Home Screen)"]
+    end
+
+    subgraph Net["Untrusted network<br/>LAN Wi-Fi / Tailscale tailnet"]
+    end
+
+    subgraph Host["Linux / macOS host — single pocket-deck binary"]
+        Static["Static assets<br/>embedded via include_str!"]
+        Pair["/pair, /api/pair<br/>one-time code + 5-try lockout"]
+        CSRF{{"Same-origin check<br/>Origin / Sec-Fetch-Site<br/>(non-GET requests)"}}
+        Gate{{"Auth gate<br/>constant-time token check<br/>cookie or Bearer"}}
+        Actions["Actions<br/>Command::new(program).args(args)<br/>timeout + output cap + SSE"]
+        Files["Files<br/>sanitize_filename +<br/>canonical containment"]
+        Clip["Clipboard<br/>wl-clipboard / xclip / xsel / pbcopy"]
+        Status["/api/status<br/>/proc + optional nvidia-smi"]
+        Shared[("shared_dir")]
+        Cfg[("config.toml<br/>action allowlist")]
+    end
+
+    PWA -- "HTTP(S)" --> Net --> Static
+    Net --> Pair
+    Net --> CSRF --> Gate
+    Gate --> Actions
+    Gate --> Files --> Shared
+    Gate --> Clip
+    Gate --> Status
+    Cfg -. allowlist .-> Actions
+```
+
+**Trust boundaries**
+
+1. **Network → server.** The source IP is never trusted. Everything under `/api/*` (except pairing and logout) goes through the auth gate, which compares the session token in constant time.
+2. **Browser → mutation.** Every `POST`/`DELETE` must first pass the same-origin check (before the auth gate), so another site open on the phone cannot trigger actions (CSRF).
+3. **Request → OS process.** Actions are looked up by `id` in the TOML allowlist and spawned without a shell. The request body cannot add arguments.
+4. **Request → filesystem.** File names are sanitized (no `..`, no separators, no dotfiles), and the resolved path must stay inside the canonicalized `shared_dir`, so symlinks cannot escape it either.
+
+## Install
+
+### With Cargo
+
+```bash
+cargo install --path .
+```
+
+This puts `pocket-deck` in `~/.cargo/bin`. A release build without installing:
 
 ```bash
 cargo build --release
 ./target/release/pocket-deck
 ```
 
-On first run, `pocket-deck` creates:
-- `~/.config/pocket-deck/config.toml`
-- `~/PocketDeck` (shared folder)
-- `~/.local/state/pocket-deck/session.token` (`0600`, persistent across restarts unless `--ephemeral` is passed)
+### With Nix (flakes)
 
-Scan the terminal QR code with your phone camera (or open the printed URL) to pair. In iOS Safari, use **Share → Add to Home Screen** to install it as a standalone PWA.
-
-> If you share a Tailscale node/tailnet with friends, `pocket-deck` still requires your paired session token before serving any API endpoint or action.
-
-## CLI options
-
-```text
---config <PATH>   Path to config.toml (default: ~/.config/pocket-deck/config.toml)
---bind <IP>       Override bind IP (e.g. 127.0.0.1, LAN IP, or Tailscale IP)
---port <PORT>     Override port (default: 9876)
---ephemeral       Keep session token only in RAM (re-pair on every restart)
---rotate-token    Invalidate previously paired devices and generate a new token
---init-config     Write default config.toml (if missing) and exit
+```bash
+nix build
+./result/bin/pocket-deck
 ```
 
-## Example `config.toml`
+Or run it directly with `nix run .`, or open a dev shell (`rustc`, `cargo`, `clippy`, `rustfmt`) with `nix develop`. The flake builds for `x86_64-linux`, `aarch64-linux`, `x86_64-darwin` and `aarch64-darwin`.
+
+### Optional runtime tools
+
+- Clipboard: `wl-clipboard` (Wayland), `xclip` or `xsel` (X11). Nothing on macOS.
+- GPU telemetry: `nvidia-smi`.
+- Tailscale IP in the pairing output: the `tailscale` CLI.
+
+## Usage
+
+### 1. Configure
+
+On first run `pocket-deck` creates `~/.config/pocket-deck/config.toml` (respecting `XDG_CONFIG_HOME`) and the shared folder. To start from the annotated example instead:
+
+```bash
+mkdir -p ~/.config/pocket-deck
+cp config.example.toml ~/.config/pocket-deck/config.toml
+```
+
+Or write the built-in defaults and exit:
+
+```bash
+pocket-deck --init-config
+```
+
+A minimal action looks like this (see [`config.example.toml`](config.example.toml) for more):
 
 ```toml
 bind = "0.0.0.0"
@@ -45,20 +162,105 @@ shared_dir = "~/PocketDeck"
 max_upload_mb = 200
 
 [[actions]]
-id = "uptime"
-label = "System Uptime"
-program = "uptime"
-args = []
+id = "disk"
+label = "Disk Free"
+group = "System"
+program = "df"
+args = ["-h", "--output=target,pcent,avail"]
 timeout_secs = 5
 confirm = false
 ```
 
-## Tests
+`program` is executed directly. If you need a pipeline or shell features, put them in a script you own and list that script as the `program`.
+
+### 2. Run and pair
 
 ```bash
+pocket-deck
+```
+
+The server prints its listen address, config path, shared folder, a pairing code, a pairing URL (plus a Tailscale URL when `tailscale` is installed) and a QR code. Scan the QR with your phone camera, or open the app and type the code. Then, in iOS Safari, use **Share → Add to Home Screen** (Android Chrome: **Install app**).
+
+To pair another device later while the server is running:
+
+```bash
+pocket-deck pair
+```
+
+### CLI reference
+
+```text
+USAGE:
+  pocket-deck [OPTIONS]
+  pocket-deck pair [OPTIONS]   Mint a fresh 120s pairing code & QR from the running server
+
+OPTIONS:
+  --config <PATH>   Path to config.toml (default: ~/.config/pocket-deck/config.toml)
+  --bind <IP>       Override bind IP (e.g. 127.0.0.1, 192.168.1.10, or Tailscale IP)
+  --port <PORT>     Override port (default: 9876)
+  --ephemeral       Keep session token only in RAM (re-pair on every restart)
+  --rotate-token    Invalidate previously paired devices and generate a new token
+  --init-config     Write default config.toml (if missing) and exit
+  -h, --help        Show this help
+```
+
+### Run as a systemd user service
+
+[`contrib/pocket-deck.service`](contrib/pocket-deck.service) is a user unit with `NoNewPrivileges` and `PrivateTmp`. Edit `ExecStart` to point at your binary (for example `%h/.cargo/bin/pocket-deck` after `cargo install`), then:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp contrib/pocket-deck.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now pocket-deck
+```
+
+The pairing QR goes to the journal; read it with `journalctl --user -u pocket-deck`, or just run `pocket-deck pair`.
+
+### HTTPS with `tailscale serve`
+
+To reach pocket-deck from anywhere on your tailnet over HTTPS (which also enables the Service Worker and the `Secure` cookie flag), keep it on loopback and let Tailscale terminate TLS:
+
+```bash
+pocket-deck --bind 127.0.0.1
+tailscale serve --bg 9876
+```
+
+Open `https://<machine-name>.<your-tailnet>.ts.net` on the phone and enter the code from `pocket-deck pair`. (The printed pairing URLs point at the loopback address in this mode, so type the code instead of scanning the QR.) Stop serving with `tailscale serve --https=443 off`.
+
+> `tailscale serve` only exposes the app inside your tailnet. Do **not** use `tailscale funnel` for this: that publishes it to the public internet.
+
+## API overview
+
+| Method | Path | Auth | Purpose |
+| :--- | :--- | :---: | :--- |
+| `GET` | `/pair?code=…` | — | Redeem a pairing code, set session cookie |
+| `POST` | `/api/pair` | — | Redeem a pairing code (JSON) |
+| `POST` | `/api/logout` | — | Clear the session cookie |
+| `GET` | `/api/me` | ✔ | Session check |
+| `POST` | `/api/pair/new` | ✔ | Mint a 120 s pairing code |
+| `GET` | `/api/status` | ✔ | Load, RAM, optional GPU |
+| `GET` | `/api/actions` | ✔ | List allowlisted actions |
+| `POST` | `/api/actions/{id}` | ✔ | Run an action, return output |
+| `POST` | `/api/actions/{id}/stream` | ✔ | Run an action, stream output (SSE) |
+| `GET` / `POST` | `/api/files` | ✔ | List / upload files |
+| `GET` / `DELETE` | `/api/files/{name}` | ✔ | Download / delete a file |
+| `GET` / `POST` | `/api/clipboard` | ✔ | Read / write the clipboard |
+
+Authenticated routes accept the `pd_session` cookie or `Authorization: Bearer <token>`.
+
+## Development
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+CI runs the same checks plus a release build ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Security edge cases (path traversal, CSRF, auth bypass, lockout) are covered in [`tests/security.rs`](tests/security.rs) and end-to-end HTTP flows in [`tests/e2e_http.rs`](tests/e2e_http.rs). The roadmap is in [`docs/PLAN.md`](docs/PLAN.md) and contributor rules in [`AGENTS.md`](AGENTS.md).
+
+**Out of scope by design:** multi-user RBAC, cloud relays, native store apps, and arbitrary remote shell access.
+
 ## License
 
-MIT
+[MIT](LICENSE)
