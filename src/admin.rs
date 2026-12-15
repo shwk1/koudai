@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use subtle::ConstantTimeEq;
 
+mod settings;
 mod status;
 
 const ADMIN_HTML: &str = include_str!("../web/admin.html");
@@ -26,6 +27,8 @@ const COOKIE: &str = "kd_admin";
 
 pub struct AdminState {
     config_path: PathBuf,
+    /// Where the live server leaves `running.json`.
+    state_dir: PathBuf,
     /// Redeemable once at `/login`; afterwards only the session cookie works.
     login_token: Mutex<Option<String>>,
     session: String,
@@ -43,9 +46,19 @@ fn eq(a: &str, b: &str) -> bool {
 }
 
 pub fn router(config_path: PathBuf, port: u16) -> Result<(Router, String), String> {
+    router_with_state_dir(config_path, port, config::default_state_dir())
+}
+
+/// Same as [`router`] with an explicit state dir (tests, or a server started with another one).
+pub fn router_with_state_dir(
+    config_path: PathBuf,
+    port: u16,
+    state_dir: PathBuf,
+) -> Result<(Router, String), String> {
     let login = random_hex(24)?;
     let state = Arc::new(AdminState {
         config_path,
+        state_dir,
         login_token: Mutex::new(Some(login.clone())),
         session: random_hex(32)?,
         port,
@@ -53,6 +66,10 @@ pub fn router(config_path: PathBuf, port: u16) -> Result<(Router, String), Strin
     let api = Router::new()
         .route("/api/admin/actions", get(get_actions).put(put_actions))
         .route("/api/admin/test", post(post_test))
+        .route(
+            "/api/admin/settings",
+            get(settings::get_settings).put(settings::put_settings),
+        )
         .route("/api/admin/status", get(status::get_status))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
