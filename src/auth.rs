@@ -1,0 +1,340 @@
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+
+const COOKIE_NAME: &str = "pd_session";
+const MAX_PAIR_FAILURES: u32 = 5;
+const LOCKOUT_SECS: u64 = 60;
+
+pub struct AuthState {
+    session_token: String,
+    pair_code: Mutex<Option<PairTicket>>,
+    failures: Mutex<FailureTracker>,
+}
+
+struct PairTicket {
+    code: String,
+    expires_at: Option<Instant>,
+}
+
+struct FailureTracker {
+    count: u32,
+    locked_until: Option<Instant>,
+}
+
+impl AuthState {
+    pub fn load_or_init(state_dir: &Path, ephemeral: bool, rotate: bool) -> Result<Self, String> {
+        let session_token = if ephemeral {
+            random_hex(32)?
+        } else {
+            let token_path = state_dir.join("session.token");
+            if !rotate && token_path.exists() {
+                let raw = fs::read_to_string(&token_path)
+                    .map_err(|e| format!("failed to read {}: {e}", token_path.display()))?;
+                let trimmed = raw.trim().to_string();
+                if trimmed.len() >= 32 {
+                    trimmed
+                } else {
+                    create_persisted_token(&token_path)?
+                }
+            } else {
+                create_persisted_token(&token_path)?
+            }
+        };
+
+        let pair_code = random_pair_code()?;
+        Ok(Self {
+            session_token,
+            pair_code: Mutex::new(Some(PairTicket {
+                code: pair_code,
+                expires_at: None,
+            })),
+            failures: Mutex::new(FailureTracker {
+                count: 0,
+                locked_until: None,
+            }),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn for_test(session_token: &str, pair_code: &str) -> Self {
+        Self {
+            session_token: session_token.to_string(),
+            pair_code: Mutex::new(Some(PairTicket {
+                code: pair_code.to_string(),
+                expires_at: None,
+            })),
+            failures: Mutex::new(FailureTracker {
+                count: 0,
+                locked_until: None,
+            }),
+        }
+    }
+
+    pub fn current_pair_code(&self) -> Option<String> {
+        let guard = self.pair_code.lock().ok()?;
+        guard.as_ref().and_then(|t| {
+            if let Some(exp) = t.expires_at
+                && Instant::now() > exp
+            {
+                return None;
+            }
+            Some(t.code.clone())
+        })
+    }
+
+    /// Mint a new short-lived (120s) pairing code for pairing another device/PWA
+    /// from an already-authenticated session.
+    pub fn mint_pair_code(&self) -> Result<String, String> {
+        let code = random_pair_code()?;
+        let mut guard = self
+            .pair_code
+            .lock()
+            .map_err(|_| "auth mutex poisoned".to_string())?;
+        *guard = Some(PairTicket {
+            code: code.clone(),
+            expires_at: Some(Instant::now() + Duration::from_secs(120)),
+        });
+        Ok(code)
+    }
+
+    /// Constant-time check against session cookie or Authorization: Bearer token.
+    pub fn is_authenticated(&self, headers: &HeaderMap) -> bool {
+        if let Some(auth_val) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())
+            && let Some(token) = auth_val.strip_prefix("Bearer ")
+            && ct_str_eq(token.trim(), &self.session_token)
+        {
+            return true;
+        }
+        if let Some(cookie_hdr) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
+            for part in cookie_hdr.split(';') {
+                let kv = part.trim();
+                if let Some((k, v)) = kv.split_once('=')
+                    && k.trim() == COOKIE_NAME
+                    && ct_str_eq(v.trim(), &self.session_token)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Attempt to redeem the one-time pairing code with brute-force rate limiting.
+    pub fn redeem_pair_code(&self, candidate: &str) -> Result<String, StatusCode> {
+        let normalized = candidate.trim().to_ascii_uppercase();
+        if normalized.is_empty() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+
+        {
+            let mut fail = self
+                .failures
+                .lock()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if let Some(until) = fail.locked_until {
+                if Instant::now() < until {
+                    return Err(StatusCode::TOO_MANY_REQUESTS);
+                }
+                fail.locked_until = None;
+                fail.count = 0;
+            }
+        }
+
+        let mut ticket_guard = self
+            .pair_code
+            .lock()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let matched = match ticket_guard.as_ref() {
+            Some(ticket) => {
+                if let Some(exp) = ticket.expires_at
+                    && Instant::now() > exp
+                {
+                    false
+                } else {
+                    ct_str_eq(&normalized, &ticket.code)
+                }
+            }
+            None => false,
+        };
+
+        if matched {
+            *ticket_guard = None;
+            drop(ticket_guard);
+            if let Ok(mut fail) = self.failures.lock() {
+                fail.count = 0;
+                fail.locked_until = None;
+            }
+            return Ok(self.session_token.clone());
+        }
+
+        drop(ticket_guard);
+        if let Ok(mut fail) = self.failures.lock() {
+            fail.count = fail.count.saturating_add(1);
+            if fail.count >= MAX_PAIR_FAILURES {
+                fail.locked_until = Some(Instant::now() + Duration::from_secs(LOCKOUT_SECS));
+            }
+        }
+        Err(StatusCode::UNAUTHORIZED)
+    }
+
+    pub fn build_session_cookie(&self, headers: &HeaderMap) -> Result<HeaderValue, StatusCode> {
+        let is_https = headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|p| p.eq_ignore_ascii_case("https"));
+
+        let secure_attr = if is_https { "; Secure" } else { "" };
+        let val = format!(
+            "{COOKIE_NAME}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000{secure_attr}",
+            self.session_token
+        );
+        HeaderValue::from_str(&val).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    }
+
+    pub fn clear_session_cookie() -> HeaderValue {
+        HeaderValue::from_static("pd_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+    }
+}
+
+/// Guard against cross-site request forgery on mutating endpoints.
+pub fn verify_same_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
+    if let Some(sec_site) = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        && sec_site.eq_ignore_ascii_case("cross-site")
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        let origin_host = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+            .unwrap_or(origin)
+            .split('/')
+            .next()
+            .unwrap_or("");
+        let req_host = headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if origin_host.is_empty() || !origin_host.eq_ignore_ascii_case(req_host) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(())
+}
+
+fn ct_str_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    bool::from(ab.ct_eq(bb))
+}
+
+fn create_persisted_token(path: &Path) -> Result<String, String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create state dir {}: {e}", parent.display()))?;
+    }
+    let token = random_hex(32)?;
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+        f.write_all(token.as_bytes())
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, &token)
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    }
+    Ok(token)
+}
+
+fn random_hex(num_bytes: usize) -> Result<String, String> {
+    let mut buf = vec![0u8; num_bytes];
+    getrandom::getrandom(&mut buf).map_err(|e| format!("CSPRNG failed: {e}"))?;
+    let mut out = String::with_capacity(num_bytes * 2);
+    for b in buf {
+        out.push_str(&format!("{b:02x}"));
+    }
+    Ok(out)
+}
+
+fn random_pair_code() -> Result<String, String> {
+    // Unambiguous uppercase alphabet (no O/0/I/1) formatted as XXXX-XXXX (~38 bits + 5-try lockout)
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut raw = [0u8; 8];
+    getrandom::getrandom(&mut raw).map_err(|e| format!("CSPRNG failed: {e}"))?;
+    let mut code = String::with_capacity(9);
+    for (i, b) in raw.iter().enumerate() {
+        if i == 4 {
+            code.push('-');
+        }
+        code.push(ALPHABET[(*b as usize) % ALPHABET.len()] as char);
+    }
+    Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_is_single_use_and_rate_limited() {
+        let auth = AuthState::for_test("tok123", "ABCD-2345");
+        assert_eq!(auth.redeem_pair_code("wrong"), Err(StatusCode::UNAUTHORIZED));
+        assert_eq!(
+            auth.redeem_pair_code("abcd-2345").as_deref(),
+            Ok("tok123")
+        );
+        // Second attempt with same code fails (single-use)
+        assert_eq!(
+            auth.redeem_pair_code("ABCD-2345"),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
+
+    #[test]
+    fn lockout_triggers_after_five_failures() {
+        let auth = AuthState::for_test("tok123", "ABCD-2345");
+        for _ in 0..5 {
+            assert_eq!(auth.redeem_pair_code("BAD1-BAD2"), Err(StatusCode::UNAUTHORIZED));
+        }
+        assert_eq!(
+            auth.redeem_pair_code("ABCD-2345"),
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
+    }
+
+    #[test]
+    fn same_origin_blocks_cross_site_and_mismatch() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("192.168.1.10:9876"));
+        h.insert(header::ORIGIN, HeaderValue::from_static("http://evil.tld"));
+        assert_eq!(verify_same_origin(&h), Err(StatusCode::FORBIDDEN));
+
+        let mut ok = HeaderMap::new();
+        ok.insert(header::HOST, HeaderValue::from_static("192.168.1.10:9876"));
+        ok.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://192.168.1.10:9876"),
+        );
+        assert_eq!(verify_same_origin(&ok), Ok(()));
+    }
+}

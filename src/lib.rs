@@ -1,0 +1,246 @@
+pub mod actions;
+pub mod auth;
+pub mod clipboard;
+pub mod config;
+pub mod files;
+
+use crate::auth::{AuthState, verify_same_origin};
+use crate::clipboard::ClipboardBridge;
+use crate::config::Config;
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const INDEX_HTML: &str = include_str!("../web/index.html");
+const MANIFEST_JSON: &str = include_str!("../web/manifest.webmanifest");
+const ICON_SVG: &str = include_str!("../web/icon.svg");
+
+pub struct AppState {
+    pub config: Config,
+    pub shared_dir: PathBuf,
+    pub auth: AuthState,
+    pub clipboard: ClipboardBridge,
+}
+
+#[derive(Deserialize)]
+struct PairQuery {
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct PairBody {
+    code: String,
+}
+
+#[derive(Serialize)]
+struct MeInfo {
+    max_upload_mb: usize,
+}
+
+#[derive(Serialize)]
+struct PairCodeResp {
+    code: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ClipboardPayload {
+    text: String,
+    #[serde(skip_deserializing)]
+    backend: &'static str,
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    let max_upload = state.config.max_upload_bytes();
+
+    let protected_api = Router::new()
+        .route("/api/me", get(get_me))
+        .route("/api/pair/new", post(post_pair_new))
+        .route("/api/actions", get(get_actions))
+        .route("/api/actions/{id}", post(post_run_action))
+        .route(
+            "/api/files",
+            get(get_files).post(post_upload_files).layer(DefaultBodyLimit::max(max_upload)),
+        )
+        .route(
+            "/api/files/{name}",
+            get(get_download_file).delete(delete_file_handler),
+        )
+        .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            require_auth,
+        ));
+
+    Router::new()
+        .route("/", get(serve_index))
+        .route("/manifest.webmanifest", get(serve_manifest))
+        .route("/icon.svg", get(serve_icon))
+        .route("/pair", get(get_pair_redirect))
+        .route("/api/pair", post(post_pair_json))
+        .route("/api/logout", post(post_logout))
+        .merge(protected_api)
+        .with_state(state)
+}
+
+async fn require_auth(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let method = req.method();
+    if method != Method::GET && method != Method::HEAD {
+        verify_same_origin(req.headers())?;
+    }
+    if !state.auth.is_authenticated(req.headers()) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(next.run(req).await)
+}
+
+async fn serve_index() -> impl IntoResponse {
+    let mut resp = Html(INDEX_HTML).into_response();
+    let hdrs = resp.headers_mut();
+    hdrs.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("DENY"),
+    );
+    hdrs.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    hdrs.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    resp
+}
+
+async fn serve_manifest() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/manifest+json")],
+        MANIFEST_JSON,
+    )
+}
+
+async fn serve_icon() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "image/svg+xml")], ICON_SVG)
+}
+
+async fn get_pair_redirect(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<PairQuery>,
+) -> Result<Response, StatusCode> {
+    state.auth.redeem_pair_code(&q.code)?;
+    let cookie = state.auth.build_session_cookie(&headers)?;
+    let mut resp = Redirect::to("/").into_response();
+    resp.headers_mut().insert(header::SET_COOKIE, cookie);
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+async fn post_pair_json(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<PairBody>,
+) -> Result<Response, StatusCode> {
+    verify_same_origin(&headers)?;
+    state.auth.redeem_pair_code(&body.code)?;
+    let cookie = state.auth.build_session_cookie(&headers)?;
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    resp.headers_mut().insert(header::SET_COOKIE, cookie);
+    Ok(resp)
+}
+
+async fn post_logout(headers: HeaderMap) -> Result<Response, StatusCode> {
+    verify_same_origin(&headers)?;
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    resp.headers_mut()
+        .insert(header::SET_COOKIE, AuthState::clear_session_cookie());
+    Ok(resp)
+}
+
+async fn post_pair_new(State(state): State<Arc<AppState>>) -> Result<Json<PairCodeResp>, StatusCode> {
+    let code = state
+        .auth
+        .mint_pair_code()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(PairCodeResp { code }))
+}
+
+async fn get_me(State(state): State<Arc<AppState>>) -> Json<MeInfo> {
+    Json(MeInfo {
+        max_upload_mb: state.config.max_upload_mb,
+    })
+}
+
+async fn get_actions(State(state): State<Arc<AppState>>) -> Json<Vec<actions::ActionSummary>> {
+    Json(actions::list_summaries(&state.config.actions))
+}
+
+async fn post_run_action(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<actions::ActionRunResult>, StatusCode> {
+    let res = actions::run_allowlisted(&state.config.actions, &id)
+        .await
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(res))
+}
+
+async fn get_files(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<files::FileEntry>>, StatusCode> {
+    let list = files::list_files(&state.shared_dir).await?;
+    Ok(Json(list))
+}
+
+async fn post_upload_files(
+    State(state): State<Arc<AppState>>,
+    multipart: Multipart,
+) -> Result<(StatusCode, Json<Vec<files::FileEntry>>), StatusCode> {
+    let max_bytes = state.config.max_upload_bytes();
+    let saved = files::upload_multipart(&state.shared_dir, multipart, max_bytes).await?;
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+async fn get_download_file(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Result<Response, StatusCode> {
+    files::download_file(&state.shared_dir, &name).await
+}
+
+async fn delete_file_handler(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    files::delete_file(&state.shared_dir, &name).await
+}
+
+async fn get_clipboard(State(state): State<Arc<AppState>>) -> Json<ClipboardPayload> {
+    let (text, backend) = state.clipboard.get().await;
+    Json(ClipboardPayload { text, backend })
+}
+
+async fn post_clipboard(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<ClipboardPayload>,
+) -> Result<Json<ClipboardPayload>, StatusCode> {
+    let backend = state
+        .clipboard
+        .set(payload.text.clone())
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(ClipboardPayload {
+        text: payload.text,
+        backend,
+    }))
+}

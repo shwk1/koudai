@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0e1116">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <title>Pocket Deck</title>
+  <style>
+    :root {
+      --bg: #0e1116; --card: #161b22; --border: #2b313a;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --ok: #3fb950; --err: #f85149; --warn: #d29922;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      padding: env(safe-area-inset-top) 14px calc(76px + env(safe-area-inset-bottom)) 14px;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 0; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+    }
+    header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
+    .hdr-actions { display: flex; gap: 8px; }
+    button, .btn {
+      appearance: none; border: 1px solid var(--border); background: var(--card); color: var(--text);
+      border-radius: 10px; padding: 10px 14px; font-size: 15px; font-weight: 600; cursor: pointer;
+      min-height: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+    }
+    button:active { transform: scale(.98); }
+    button.primary { background: var(--accent); color: #081018; border-color: var(--accent); }
+    button.danger { border-color: #6e2626; color: #ff8e88; }
+    button.small { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; margin-bottom: 12px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .deck-btn {
+      min-height: 64px; text-align: left; flex-direction: column; align-items: flex-start; gap: 4px;
+    }
+    .deck-btn small { color: var(--muted); font-weight: 400; font-size: 12px; }
+    pre {
+      background: #090c10; border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; overflow-x: auto; font-size: 13px; line-height: 1.4; white-space: pre-wrap; word-break: break-word;
+      margin: 10px 0 0 0; max-height: 45vh;
+    }
+    textarea, input[type="text"] {
+      width: 100%; background: #090c10; color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px; font-size: 15px; font-family: inherit;
+    }
+    textarea { min-height: 140px; resize: vertical; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    .file-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 0; border-bottom: 1px solid var(--border);
+    }
+    .file-row:last-child { border-bottom: none; }
+    .file-meta { min-width: 0; flex: 1; }
+    .file-name { font-weight: 600; word-break: break-all; }
+    .file-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    nav.tabs {
+      position: fixed; left: 0; right: 0; bottom: 0; background: #0b0e13;
+      border-top: 1px solid var(--border); display: flex;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) 8px; gap: 6px;
+    }
+    nav.tabs button { flex: 1; border: none; background: transparent; color: var(--muted); }
+    nav.tabs button.active { background: var(--card); color: var(--accent); }
+    .hidden { display: none !important; }
+    .toast {
+      position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+      background: #1f2630; border: 1px solid var(--border); color: var(--text);
+      padding: 10px 16px; border-radius: 999px; font-size: 14px; z-index: 50; box-shadow: 0 6px 24px rgba(0,0,0,.45);
+    }
+    .muted { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div id="toast" class="toast hidden"></div>
+
+  <div id="lock-view" class="card hidden" style="max-width:420px;margin:48px auto;">
+    <h2 style="margin-top:0;">Pair this device</h2>
+    <p class="muted">Scan the QR shown in your Linux terminal, or enter the pairing code:</p>
+    <form id="pair-form" class="row">
+      <input id="pair-code" type="text" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters">
+      <button type="submit" class="primary" style="width:100%;">Unlock</button>
+    </form>
+  </div>
+
+  <div id="app-view" class="hidden">
+    <header>
+      <h1>Pocket Deck</h1>
+      <div class="hdr-actions">
+        <button class="small" id="btn-pair-new" title="Mint pairing code">+ Device</button>
+        <button class="small danger" id="btn-logout">Lock</button>
+      </div>
+    </header>
+
+    <div id="pair-banner" class="card hidden">
+      <div class="row" style="justify-content:space-between;margin-top:0;">
+        <div>
+          <div class="muted">One-time pairing code (valid 120s)</div>
+          <strong id="new-pair-code" style="font-size:20px;letter-spacing:1px;"></strong>
+        </div>
+        <button class="small" onclick="document.getElementById('pair-banner').classList.add('hidden')">Close</button>
+      </div>
+    </div>
+
+    <section id="tab-deck">
+      <div id="deck-grid" class="grid"></div>
+      <div id="deck-output-wrap" class="card hidden" style="margin-top:12px;">
+        <div class="row" style="justify-content:space-between;margin-top:0;">
+          <strong id="deck-output-title">Output</strong>
+          <span id="deck-output-meta" class="muted"></span>
+        </div>
+        <pre id="deck-output"></pre>
+      </div>
+    </section>
+
+    <section id="tab-files" class="hidden">
+      <div class="card">
+        <div class="row" style="margin-top:0;justify-content:space-between;">
+          <strong>Upload to PC</strong>
+          <span id="upload-limit" class="muted"></span>
+        </div>
+        <div class="row">
+          <input id="file-input" type="file" multiple style="flex:1;">
+          <button id="btn-upload" class="primary">Upload</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-top:0;justify-content:space-between;">
+          <strong>Shared folder</strong>
+          <button id="btn-refresh-files" class="small">Refresh</button>
+        </div>
+        <div id="files-list" style="margin-top:8px;"></div>
+      </div>
+    </section>
+
+    <section id="tab-clip" class="hidden">
+      <div class="card">
+        <div class="row" style="margin-top:0;justify-content:space-between;">
+          <strong>Linux Clipboard</strong>
+          <span id="clip-backend" class="muted"></span>
+        </div>
+        <textarea id="clip-text" placeholder="Paste or type text to send to your Linux clipboard..."></textarea>
+        <div class="row">
+          <button id="btn-clip-pull">Pull from PC</button>
+          <button id="btn-clip-push" class="primary">Send to PC</button>
+          <button id="btn-clip-copy">Copy on Phone</button>
+        </div>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button data-tab="deck" class="active">Deck</button>
+      <button data-tab="files">Files</button>
+      <button data-tab="clip">Clipboard</button>
+    </nav>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let currentTab = 'deck';
+
+    function toast(msg) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, { credentials: 'same-origin', ...opts });
+      if (res.status === 401) {
+        showLocked();
+        throw new Error('Unauthorized');
+      }
+      return res;
+    }
+
+    function showLocked() {
+      $('app-view').classList.add('hidden');
+      $('lock-view').classList.remove('hidden');
+    }
+
+    function showApp() {
+      $('lock-view').classList.add('hidden');
+      $('app-view').classList.remove('hidden');
+    }
+
+    function switchTab(tab) {
+      currentTab = tab;
+      ['deck', 'files', 'clip'].forEach((t) => {
+        $('tab-' + t).classList.toggle('hidden', t !== tab);
+      });
+      document.querySelectorAll('nav.tabs button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === tab);
+      });
+      if (tab === 'files') loadFiles();
+      if (tab === 'clip') pullClip();
+    }
+
+    document.querySelectorAll('nav.tabs button').forEach((b) => {
+      b.addEventListener('click', () => switchTab(b.dataset.tab));
+    });
+
+    $('pair-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const code = $('pair-code').value.trim();
+      const res = await fetch('/api/pair', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+      });
+      if (res.ok) {
+        $('pair-code').value = '';
+        await boot();
+        toast('Device paired');
+      } else if (res.status === 429) {
+        toast('Too many attempts, wait 60s');
+      } else {
+        toast('Invalid or expired code');
+      }
+    });
+
+    $('btn-logout').addEventListener('click', async () => {
+      await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+      showLocked();
+    });
+
+    $('btn-pair-new').addEventListener('click', async () => {
+      const res = await api('/api/pair/new', { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        $('new-pair-code').textContent = data.code;
+        $('pair-banner').classList.remove('hidden');
+      }
+    });
+
+    async function loadDeck() {
+      const res = await api('/api/actions');
+      const actions = await res.json();
+      const grid = $('deck-grid');
+      grid.innerHTML = '';
+      if (!actions.length) {
+        grid.innerHTML = '<div class="card muted">No actions configured in config.toml.</div>';
+        return;
+      }
+      for (const a of actions) {
+        const btn = document.createElement('button');
+        btn.className = 'deck-btn';
+        btn.innerHTML = `<span></span><small>${a.confirm ? 'Requires confirmation' : 'Tap to run'}</small>`;
+        btn.querySelector('span').textContent = a.label;
+        btn.addEventListener('click', () => runAction(a));
+        grid.appendChild(btn);
+      }
+    }
+
+    async function runAction(a) {
+      if (a.confirm && !confirm(`Run "${a.label}"?`)) return;
+      $('deck-output-wrap').classList.remove('hidden');
+      $('deck-output-title').textContent = a.label;
+      $('deck-output-meta').textContent = 'Running...';
+      $('deck-output').textContent = '';
+      const res = await api('/api/actions/' + encodeURIComponent(a.id), { method: 'POST' });
+      const data = await res.json();
+      $('deck-output-meta').textContent = `${data.ok ? 'OK' : 'FAIL'} · ${data.duration_ms}ms`;
+      $('deck-output').textContent = data.output || '(no output)';
+    }
+
+    function fmtSize(n) {
+      if (n < 1024) return n + ' B';
+      if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+      return (n / 1048576).toFixed(1) + ' MB';
+    }
+
+    async function loadFiles() {
+      const res = await api('/api/files');
+      const files = await res.json();
+      const list = $('files-list');
+      list.innerHTML = '';
+      if (!files.length) {
+        list.innerHTML = '<div class="muted">Folder is empty.</div>';
+        return;
+      }
+      for (const f of files) {
+        const row = document.createElement('div');
+        row.className = 'file-row';
+        const meta = document.createElement('div');
+        meta.className = 'file-meta';
+        const name = document.createElement('div');
+        name.className = 'file-name';
+        name.textContent = f.name;
+        const sub = document.createElement('div');
+        sub.className = 'file-sub';
+        sub.textContent = fmtSize(f.size);
+        meta.append(name, sub);
+
+        const dl = document.createElement('a');
+        dl.className = 'btn small';
+        dl.textContent = 'Get';
+        dl.href = '/api/files/' + encodeURIComponent(f.name);
+
+        const del = document.createElement('button');
+        del.className = 'small danger';
+        del.textContent = 'Del';
+        del.addEventListener('click', async () => {
+          if (!confirm(`Delete ${f.name}?`)) return;
+          const r = await api('/api/files/' + encodeURIComponent(f.name), { method: 'DELETE' });
+          if (r.ok) { toast('Deleted'); loadFiles(); }
+        });
+
+        row.append(meta, dl, del);
+        list.appendChild(row);
+      }
+    }
+
+    $('btn-refresh-files').addEventListener('click', loadFiles);
+
+    $('btn-upload').addEventListener('click', async () => {
+      const input = $('file-input');
+      if (!input.files.length) { toast('Pick a file first'); return; }
+      const fd = new FormData();
+      for (const f of input.files) fd.append('file', f, f.name);
+      $('btn-upload').disabled = true;
+      try {
+        const res = await api('/api/files', { method: 'POST', body: fd });
+        if (res.ok) {
+          input.value = '';
+          toast('Uploaded');
+          await loadFiles();
+        } else {
+          toast('Upload failed (' + res.status + ')');
+        }
+      } finally {
+        $('btn-upload').disabled = false;
+      }
+    });
+
+    async function pullClip() {
+      const res = await api('/api/clipboard');
+      const data = await res.json();
+      $('clip-text').value = data.text || '';
+      $('clip-backend').textContent = data.backend || '';
+    }
+
+    $('btn-clip-pull').addEventListener('click', async () => {
+      await pullClip();
+      toast('Pulled from PC');
+    });
+
+    $('btn-clip-push').addEventListener('click', async () => {
+      const text = $('clip-text').value;
+      const res = await api('/api/clipboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        $('clip-backend').textContent = data.backend || '';
+        toast('Sent to PC clipboard');
+      }
+    });
+
+    $('btn-clip-copy').addEventListener('click', async () => {
+      const text = $('clip-text').value;
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        toast('Copied on phone');
+      } else {
+        $('clip-text').select();
+        document.execCommand('copy');
+        toast('Copied (fallback)');
+      }
+    });
+
+    async function boot() {
+      try {
+        const res = await api('/api/me');
+        const info = await res.json();
+        $('upload-limit').textContent = 'Max ' + info.max_upload_mb + ' MB';
+        showApp();
+        await loadDeck();
+      } catch (_) {}
+    }
+
+    boot();
+  </script>
+</body>
+</html>
