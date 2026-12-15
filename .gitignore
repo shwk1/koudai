@@ -15,3 +15,7 @@ mutants.out*/
 *.key
 *.pem
 *.log
+
+# Local agent instructions (kept on disk, not versioned)
+/AGENTS.md
+/CLAUDE.md

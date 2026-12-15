@@ -268,7 +268,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-CI runs the same checks plus a release build ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Security edge cases (path traversal, CSRF, auth bypass, lockout) are covered in [`tests/security.rs`](tests/security.rs) and end-to-end HTTP flows in [`tests/e2e_http.rs`](tests/e2e_http.rs). The roadmap is in [`docs/PLAN.md`](docs/PLAN.md) and contributor rules in [`AGENTS.md`](AGENTS.md).
+CI runs the same checks plus a release build ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Security edge cases (path traversal, CSRF, auth bypass, lockout) are covered in [`tests/security.rs`](tests/security.rs) and end-to-end HTTP flows in [`tests/e2e_http.rs`](tests/e2e_http.rs). The roadmap is in [`docs/PLAN.md`](docs/PLAN.md).
 
 **Out of scope by design:** multi-user RBAC, cloud relays, native store apps, and arbitrary remote shell access.
 
