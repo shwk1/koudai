@@ -2,7 +2,7 @@ use crate::config::ActionConfig;
 use serde::Serialize;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, DuplexStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
@@ -51,7 +51,7 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let child = match cmd.spawn() {
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             return Some(ActionRunResult {
@@ -65,11 +65,23 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
         }
     };
 
-    match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(Ok(out)) => {
+    // Read both pipes with a cap instead of wait_with_output(), which buffered everything
+    // (e.g. a chatty `journalctl` for up to 300 s) before truncating to 64 KiB.
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let run = async {
+        let (out, err) = tokio::join!(
+            read_capped(stdout_pipe, MAX_OUTPUT_BYTES),
+            read_capped(stderr_pipe, MAX_OUTPUT_BYTES)
+        );
+        child.wait().await.map(|status| (status, out, err))
+    };
+
+    match tokio::time::timeout(timeout, run).await {
+        Ok(Ok((status, (out, out_cut), (err, err_cut)))) => {
             let mut combined = String::new();
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out);
+            let stderr = String::from_utf8_lossy(&err);
             if !stdout.is_empty() {
                 combined.push_str(&stdout);
             }
@@ -79,8 +91,8 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
                 }
                 combined.push_str(&stderr);
             }
-            if combined.len() > MAX_OUTPUT_BYTES {
-                let mut idx = MAX_OUTPUT_BYTES;
+            if combined.len() > MAX_OUTPUT_BYTES || out_cut || err_cut {
+                let mut idx = MAX_OUTPUT_BYTES.min(combined.len());
                 while idx > 0 && !combined.is_char_boundary(idx) {
                     idx -= 1;
                 }
@@ -89,8 +101,8 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
             }
             Some(ActionRunResult {
                 id: action.id.clone(),
-                ok: out.status.success(),
-                exit_code: out.status.code(),
+                ok: status.success(),
+                exit_code: status.code(),
                 timed_out: false,
                 duration_ms: start.elapsed().as_millis() as u64,
                 output: combined,
@@ -113,6 +125,28 @@ pub async fn run_allowlisted(actions: &[ActionConfig], id: &str) -> Option<Actio
             output: format!("timed out after {}s", timeout.as_secs()),
         }),
     }
+}
+
+/// Read a child pipe to EOF keeping at most `cap` bytes; the rest is drained and dropped so
+/// the child never blocks on a full pipe. Returns the kept bytes and whether any were dropped.
+async fn read_capped<R: AsyncRead + Unpin>(pipe: Option<R>, cap: usize) -> (Vec<u8>, bool) {
+    let Some(mut pipe) = pipe else {
+        return (Vec::new(), false);
+    };
+    let mut kept = Vec::new();
+    let mut dropped = false;
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let room = cap.saturating_sub(kept.len());
+                dropped |= n > room;
+                kept.extend_from_slice(&chunk[..n.min(room)]);
+            }
+        }
+    }
+    (kept, dropped)
 }
 
 #[derive(Debug, Serialize)]
@@ -293,8 +327,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn large_output_is_capped_and_child_still_exits() {
+        // ~6.9 MB on stdout: must be cut at MAX_OUTPUT_BYTES and fully drained (no SIGPIPE).
+        let actions = vec![ActionConfig {
+            id: "big".to_string(),
+            label: "Big".to_string(),
+            program: "seq".to_string(),
+            args: vec!["1".to_string(), "1000000".to_string()],
+            timeout_secs: 10,
+            confirm: false,
+            group: None,
+        }];
+        let res = run_allowlisted(&actions, "big").await.unwrap();
+        assert!(res.ok, "child must exit 0, got {:?}", res.exit_code);
+        assert!(!res.timed_out);
+        assert!(res.output.starts_with("1\n2\n3\n"));
+        assert!(res.output.ends_with("\n...[truncated]"));
+        assert!(res.output.len() <= MAX_OUTPUT_BYTES + "\n...[truncated]".len());
+    }
+
+    #[tokio::test]
+    async fn read_capped_keeps_prefix_and_flags_overflow() {
+        let (kept, dropped) = read_capped(Some(&b"abcdef"[..]), 4).await;
+        assert_eq!((kept.as_slice(), dropped), (&b"abcd"[..], true));
+        let (kept, dropped) = read_capped(Some(&b"abc"[..]), 4).await;
+        assert_eq!((kept.as_slice(), dropped), (&b"abc"[..], false));
+    }
+
+    #[tokio::test]
     async fn stream_keeps_output_after_invalid_utf8() {
-        use tokio::io::AsyncReadExt;
         let actions = vec![ActionConfig {
             id: "bad-utf8".to_string(),
             label: "Bad UTF-8".to_string(),
