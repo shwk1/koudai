@@ -1,4 +1,6 @@
 use std::env;
+use std::ffi::OsString;
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -62,23 +64,24 @@ impl ClipboardBridge {
 
     /// Re-detected on every call (cheap env + PATH probes) so a late display or a newly
     /// installed helper is picked up without restarting. `new(false)` stays in memory.
-    fn backend(&self) -> Backend {
+    fn backend(&self) -> (Backend, Vec<(&'static str, OsString)>) {
         if self.enable_system {
             detect_backend()
         } else {
-            Backend::Memory
+            (Backend::Memory, Vec::new())
         }
     }
 
     pub fn backend_name(&self) -> &'static str {
-        self.backend().label()
+        self.backend().0.label()
     }
 
     pub async fn get(&self) -> (String, &'static str) {
-        let backend = self.backend();
+        let (backend, display_env) = self.backend();
         if let Some((prog, args)) = backend.read_cmd()
             && let Ok(mut child) = Command::new(prog)
                 .args(args)
+                .envs(display_env)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -121,10 +124,11 @@ impl ClipboardBridge {
             *guard = text.clone();
         }
 
-        let backend = self.backend();
+        let (backend, display_env) = self.backend();
         if let Some((prog, args)) = backend.write_cmd()
             && let Ok(mut child) = Command::new(prog)
                 .args(args)
+                .envs(display_env)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -146,13 +150,73 @@ impl ClipboardBridge {
     }
 }
 
-fn detect_backend() -> Backend {
-    select_backend(
+/// Backend plus any display variables discovered by probing sockets, to pass to the helper.
+/// A user service started before the compositor exports `WAYLAND_DISPLAY`/`DISPLAY` never
+/// sees them in its own environment, so fall back to the live session sockets.
+fn detect_backend() -> (Backend, Vec<(&'static str, OsString)>) {
+    let mut extra = Vec::new();
+    let mut wayland = env::var_os("WAYLAND_DISPLAY");
+    if wayland.is_none()
+        && let Some(rt) = env::var_os("XDG_RUNTIME_DIR")
+        && let Some(sock) = probe_wayland(Path::new(&rt))
+    {
+        extra.push(("WAYLAND_DISPLAY", sock.clone()));
+        wayland = Some(sock);
+    }
+    let mut x11 = env::var_os("DISPLAY");
+    if x11.is_none()
+        && let Some(disp) = probe_x11(Path::new("/tmp/.X11-unix"))
+    {
+        extra.push(("DISPLAY", disp.clone()));
+        x11 = Some(disp);
+    }
+    let backend = select_backend(
         cfg!(target_os = "macos"),
-        env::var_os("WAYLAND_DISPLAY").is_some(),
-        env::var_os("DISPLAY").is_some(),
+        wayland.is_some(),
+        x11.is_some(),
         crate::actions::program_exists,
-    )
+    );
+    (backend, extra)
+}
+
+#[cfg(unix)]
+/// Lowest `wayland-N` socket in `dir`, as the value for `WAYLAND_DISPLAY`.
+fn probe_wayland(dir: &Path) -> Option<OsString> {
+    use std::os::unix::fs::FileTypeExt;
+    let mut found: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_socket()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("wayland-") && !n.ends_with(".lock"))
+        .collect();
+    found.sort();
+    found.into_iter().next().map(OsString::from)
+}
+
+#[cfg(unix)]
+/// Lowest `X<n>` socket in `dir`, as a `DISPLAY` value (`:n`).
+fn probe_x11(dir: &Path) -> Option<OsString> {
+    use std::os::unix::fs::FileTypeExt;
+    let mut found: Vec<u32> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_socket()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|n| n.strip_prefix('X')?.parse().ok())
+        .collect();
+    found.sort_unstable();
+    found.first().map(|n| OsString::from(format!(":{n}")))
+}
+
+#[cfg(not(unix))]
+fn probe_wayland(_: &Path) -> Option<OsString> {
+    None
+}
+
+#[cfg(not(unix))]
+fn probe_x11(_: &Path) -> Option<OsString> {
+    None
 }
 
 fn select_backend<F>(is_macos: bool, has_wayland: bool, has_x11: bool, has_cmd: F) -> Backend
@@ -216,5 +280,23 @@ mod tests {
             select_backend(false, false, false, |_| true),
             Backend::Memory
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probes_find_live_session_sockets() {
+        use std::os::unix::net::UnixListener;
+        let dir = env::temp_dir().join(format!("koudai-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(probe_wayland(&dir), None);
+        assert_eq!(probe_x11(&dir), None);
+        std::fs::write(dir.join("wayland-0.lock"), "").unwrap(); // lock file, not a socket
+        let _w1 = UnixListener::bind(dir.join("wayland-1")).unwrap();
+        let _x2 = UnixListener::bind(dir.join("X2")).unwrap();
+        let _x0 = UnixListener::bind(dir.join("X0")).unwrap();
+        assert_eq!(probe_wayland(&dir), Some("wayland-1".into()));
+        assert_eq!(probe_x11(&dir), Some(":0".into()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
