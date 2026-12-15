@@ -1,0 +1,9 @@
+/target/
+**/*.rs.bk
+*.swp
+*.swo
+.DS_Store
+.env
+.env.*
+config.toml
+data/
