@@ -226,6 +226,50 @@ async fn pairing_locks_out_with_429_after_five_failures() {
 }
 
 #[tokio::test]
+async fn lockout_is_per_tailscale_user_behind_a_loopback_proxy() {
+    let h = harness(1).await;
+    let json = ("Content-Type", "application/json");
+    // Mint a fresh code through the authenticated API (harness() used the first one).
+    let (st, _, body) = h.auth("POST", "/api/pair/new", &[], &[]).await;
+    assert_eq!(st, 200);
+    let code = String::from_utf8_lossy(&body)
+        .split("\"code\":\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .unwrap()
+        .to_string();
+
+    // Mallory (via the proxy, peer 127.0.0.1) burns her 5 attempts.
+    let mallory = ("Tailscale-User-Login", "mallory@example.com");
+    for _ in 0..5 {
+        let (st, _, _) = send(
+            h.addr,
+            "POST",
+            "/api/pair",
+            &[json, mallory],
+            br#"{"code":"WRONG-CODE"}"#,
+        )
+        .await;
+        assert_eq!(st, 401);
+    }
+    let (st, _, _) = send(
+        h.addr,
+        "POST",
+        "/api/pair",
+        &[json, mallory],
+        br#"{"code":"WRONG-CODE"}"#,
+    )
+    .await;
+    assert_eq!(st, 429);
+
+    // Alice, same peer IP, is not locked out and can pair with the real code.
+    let alice = ("Tailscale-User-Login", "alice@example.com");
+    let body = format!("{{\"code\":\"{code}\"}}");
+    let (st, _, _) = send(h.addr, "POST", "/api/pair", &[json, alice], body.as_bytes()).await;
+    assert_eq!(st, 204);
+}
+
+#[tokio::test]
 async fn mutations_with_foreign_origin_or_cross_site_are_forbidden() {
     let h = harness(1).await;
     std::fs::write(h.shared.join("keep.txt"), "x").unwrap();

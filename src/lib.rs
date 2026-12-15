@@ -5,7 +5,7 @@ pub mod config;
 pub mod files;
 pub mod system;
 
-use crate::auth::{AuthState, verify_same_origin};
+use crate::auth::{AuthState, peer_key, verify_same_origin};
 use crate::clipboard::ClipboardBridge;
 use crate::config::Config;
 use axum::body::Body;
@@ -162,7 +162,7 @@ async fn get_pair_redirect(
 ) -> Result<Response, StatusCode> {
     state
         .auth
-        .redeem_pair_code(&q.code, peer.ip().to_canonical())?;
+        .redeem_pair_code(&q.code, peer_key(peer.ip().to_canonical(), &headers))?;
     let cookie = state.auth.build_session_cookie(&headers)?;
     let mut resp = Redirect::to("/").into_response();
     resp.headers_mut().insert(header::SET_COOKIE, cookie);
@@ -184,7 +184,7 @@ async fn post_pair_json(
     verify_same_origin(&headers)?;
     state
         .auth
-        .redeem_pair_code(&body.code, peer.ip().to_canonical())?;
+        .redeem_pair_code(&body.code, peer_key(peer.ip().to_canonical(), &headers))?;
     let cookie = state.auth.build_session_cookie(&headers)?;
     let mut resp = StatusCode::NO_CONTENT.into_response();
     resp.headers_mut().insert(header::SET_COOKIE, cookie);
