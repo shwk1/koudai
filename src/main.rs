@@ -107,9 +107,16 @@ async fn main() {
     };
 
     if cli.init_config {
-        match config::write_default_config(&cli.config_path, &Config::default()) {
-            Ok(()) => {
+        match config::init_config(&cli.config_path) {
+            Ok(true) => {
                 println!("wrote {}", cli.config_path.display());
+                return;
+            }
+            Ok(false) => {
+                println!(
+                    "config already exists, left untouched: {}",
+                    cli.config_path.display()
+                );
                 return;
             }
             Err(e) => {
@@ -238,10 +245,10 @@ async fn main() {
         }
     };
 
-    let bind_addr: SocketAddr = match format!("{}:{}", cfg.bind, cfg.port).parse() {
+    let bind_addr = match cfg.socket_addr() {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("invalid bind address {}:{}: {e}", cfg.bind, cfg.port);
+            eprintln!("error: {e}");
             process::exit(1);
         }
     };
@@ -264,14 +271,10 @@ async fn main() {
     let local_addr = listener.local_addr().unwrap_or(bind_addr);
 
     let pair_code = auth.current_pair_code().unwrap_or_default();
-    let display_ip = match local_addr.ip() {
-        ip if ip.is_unspecified() => detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string()),
-        ip => ip.to_string(),
-    };
     println!("koudai listening on http://{local_addr}");
     println!("config:     {}", cli.config_path.display());
     println!("shared dir: {}", shared_dir.display());
-    print_qr_block(&display_ip, local_addr.port(), &pair_code);
+    print_qr_block(display_addr(local_addr, detect_lan_ip()), &pair_code);
 
     let state = Arc::new(AppState {
         config: cfg,
@@ -311,11 +314,11 @@ async fn main() {
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
-fn detect_lan_ip() -> Option<String> {
+fn detect_lan_ip() -> Option<IpAddr> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("1.1.1.1:80").ok()?;
     match sock.local_addr().ok()?.ip() {
-        IpAddr::V4(ip) => Some(ip.to_string()),
+        ip @ IpAddr::V4(_) => Some(ip),
         IpAddr::V6(_) => None,
     }
 }
@@ -379,8 +382,35 @@ impl Shutdown {
     }
 }
 
-fn print_qr_block(display_ip: &str, port: u16, pair_code: &str) {
-    let pair_url = format!("http://{display_ip}:{port}/pair?code={pair_code}");
+/// Address to show in pairing URLs: a wildcard bind is replaced by the LAN IP (or loopback).
+/// `SocketAddr`'s `Display` brackets IPv6, which a hand-built `"{ip}:{port}"` would not.
+fn display_addr(bound: SocketAddr, lan: Option<IpAddr>) -> SocketAddr {
+    if bound.ip().is_unspecified() {
+        SocketAddr::new(lan.unwrap_or(loopback_for(bound.ip())), bound.port())
+    } else {
+        bound
+    }
+}
+
+/// Address `koudai pair` dials on this host when the server listens on a wildcard.
+fn connect_addr(bound: SocketAddr) -> SocketAddr {
+    if bound.ip().is_unspecified() {
+        SocketAddr::new(loopback_for(bound.ip()), bound.port())
+    } else {
+        bound
+    }
+}
+
+fn loopback_for(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        IpAddr::V6(_) => IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+    }
+}
+
+fn print_qr_block(display: SocketAddr, pair_code: &str) {
+    let pair_url = format!("http://{display}/pair?code={pair_code}");
+    let port = display.port();
     println!("pair code:  {pair_code}");
     println!("pair url:   {pair_url}");
     if let Some(ts_ip) = detect_tailscale_ip() {
@@ -409,14 +439,8 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
         .trim()
         .to_string();
 
-    let connect_ip = if cfg.bind == "0.0.0.0" || cfg.bind == "::" {
-        "127.0.0.1"
-    } else {
-        cfg.bind.as_str()
-    };
-    let addr: SocketAddr = format!("{connect_ip}:{}", cfg.port)
-        .parse()
-        .map_err(|e| format!("invalid address {connect_ip}:{}: {e}", cfg.port))?;
+    let bound = cfg.socket_addr()?;
+    let addr = connect_addr(bound);
 
     // Brief retry handles `systemctl --user restart koudai && koudai pair` before bind completes.
     let mut stream = {
@@ -478,13 +502,8 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
         .and_then(|v| v.as_str())
         .ok_or("missing 'code' in response")?;
 
-    let display_ip = if cfg.bind == "0.0.0.0" || cfg.bind == "::" {
-        detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string())
-    } else {
-        cfg.bind.clone()
-    };
     println!("fresh pairing code (valid 120s):");
-    print_qr_block(&display_ip, cfg.port, code);
+    print_qr_block(display_addr(bound, detect_lan_ip()), code);
     Ok(())
 }
 
@@ -513,4 +532,37 @@ fn program_in_path(prog: &str) -> bool {
         return false;
     };
     std::env::split_paths(&paths).any(|dir| dir.join(prog).is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sa(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn wildcard_binds_show_lan_ip_or_loopback_and_dial_loopback() {
+        let lan: Option<IpAddr> = Some("192.168.1.5".parse().unwrap());
+        assert_eq!(
+            display_addr(sa("0.0.0.0:9876"), lan),
+            sa("192.168.1.5:9876")
+        );
+        assert_eq!(display_addr(sa("0.0.0.0:9876"), None), sa("127.0.0.1:9876"));
+        assert_eq!(display_addr(sa("[::]:9876"), None), sa("[::1]:9876"));
+        assert_eq!(display_addr(sa("10.0.0.2:1"), lan), sa("10.0.0.2:1"));
+        assert_eq!(connect_addr(sa("0.0.0.0:9876")), sa("127.0.0.1:9876"));
+        assert_eq!(connect_addr(sa("[::]:9876")), sa("[::1]:9876"));
+        assert_eq!(connect_addr(sa("[fd7a::1]:9876")), sa("[fd7a::1]:9876"));
+    }
+
+    #[test]
+    fn ipv6_pair_url_is_bracketed() {
+        let url = format!(
+            "http://{}/pair?code=X",
+            display_addr(sa("[fd7a::1]:9876"), None)
+        );
+        assert_eq!(url, "http://[fd7a::1]:9876/pair?code=X");
+    }
 }
