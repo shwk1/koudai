@@ -218,14 +218,8 @@ async fn oversized_upload_returns_413_and_leaves_no_temp_file() {
     let (st, _, _) = h
         .auth("POST", "/api/files", &[("Content-Type", &ct)], &body)
         .await;
-    // DISCREPANCY (issue #8 expects 413): the route-level DefaultBodyLimit (src/lib.rs
-    // `.layer(DefaultBodyLimit::max(max_upload))`) trips before files.rs can return 413
-    // (src/files.rs `written > max_bytes`), and the multipart error maps to 400
-    // (files.rs `next_field().map_err(|_| BAD_REQUEST)`). Assert the secure behaviour: reject.
-    assert!(
-        st == 413 || st == 400,
-        "oversized upload must be rejected, got {st}"
-    );
+    // The route body limit surfaces as 413 via files::multipart_status (fixed in #13).
+    assert_eq!(st, 413, "oversized upload must be 413");
     // Give the handler a moment to finish cleanup after the response.
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(entries(&h.shared), Vec::<String>::new(), "orphaned files");
