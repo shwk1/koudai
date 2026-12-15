@@ -75,19 +75,14 @@
     .net-badge.offline { color: #ff9c97; border-color: #6e2626; background: var(--err-soft); }
 
     .sys-bar {
-      display: flex; gap: 0; flex-wrap: wrap; align-items: center;
-      font-size: 12px; color: var(--muted);
-      font-variant-numeric: tabular-nums;
-      margin: -4px 0 14px 0; padding: 8px 12px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px;
+      margin: -4px 0 14px 0; padding: 8px 10px;
       background: var(--surface);
       border: 1px solid var(--border); border-radius: var(--radius-sm);
     }
-    .sys-bar span { display: inline-flex; align-items: center; gap: 4px; }
-    .sys-bar span + span::before {
-      content: ""; display: inline-block; width: 1px; height: 12px;
-      background: var(--border-strong); margin: 0 10px;
-    }
-    .sys-bar span strong { color: var(--text); font-weight: 700; }
+    .sys-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .sys-metric-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .sys-metric-val { font-size: 12.5px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .hdr-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
@@ -897,16 +892,20 @@
         if (!res.ok) return;
         const s = await res.json();
         const parts = [];
-        if (typeof s.load_1m === 'number') parts.push('Load <strong>' + s.load_1m.toFixed(2) + '</strong>');
+        if (typeof s.load_1m === 'number') {
+          parts.push(['Load', s.load_1m.toFixed(2)]);
+        }
         if (typeof s.ram_used_mb === 'number' && typeof s.ram_total_mb === 'number') {
-          parts.push('RAM <strong>' + (s.ram_used_mb / 1024).toFixed(1) + '/' + (s.ram_total_mb / 1024).toFixed(1) + ' GB</strong>');
+          parts.push(['RAM', (s.ram_used_mb / 1024).toFixed(1) + '/' + (s.ram_total_mb / 1024).toFixed(1) + ' GB']);
         }
         if (s.gpu) {
-          parts.push('VRAM <strong>' + (s.gpu.vram_used_mb / 1024).toFixed(1) + '/' + (s.gpu.vram_total_mb / 1024).toFixed(1) + ' GB</strong> (' + s.gpu.util_pct + '%)');
+          parts.push(['VRAM', (s.gpu.vram_used_mb / 1024).toFixed(1) + '/' + (s.gpu.vram_total_mb / 1024).toFixed(1) + ' GB · ' + s.gpu.util_pct + '%']);
         }
         const bar = $('sys-bar');
         if (parts.length) {
-          bar.innerHTML = parts.map(p => '<span>' + p + '</span>').join('');
+          bar.innerHTML = parts.map(([k, v]) =>
+            '<div class="sys-metric"><span class="sys-metric-label">' + k + '</span><span class="sys-metric-val">' + v + '</span></div>'
+          ).join('');
           bar.classList.remove('hidden');
         }
       } catch (_) {}
