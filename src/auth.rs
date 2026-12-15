@@ -23,7 +23,43 @@ pub struct AuthState {
     pair_code: Mutex<Option<PairTicket>>,
     /// Failed pairing attempts per peer IP: a stranger on the network locks out only itself,
     /// not the owner (one global counter let anyone block pairing with 5 bad guesses a minute).
-    failures: Mutex<HashMap<IpAddr, FailureTracker>>,
+    failures: Mutex<HashMap<PeerKey, FailureTracker>>,
+}
+
+/// Who a failed pairing attempt is charged to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PeerKey {
+    Ip(IpAddr),
+    /// Tailscale login behind a local reverse proxy (`tailscale serve`).
+    TsUser(String),
+}
+
+impl From<IpAddr> for PeerKey {
+    fn from(ip: IpAddr) -> Self {
+        PeerKey::Ip(ip)
+    }
+}
+
+/// Header `tailscale serve` adds to tailnet traffic; it strips any client-supplied copy.
+const TS_LOGIN_HEADER: &str = "tailscale-user-login";
+const MAX_TS_LOGIN_LEN: usize = 256;
+
+/// Key for the pairing lockout. Behind `tailscale serve` every client reaches us from
+/// 127.0.0.1, so one stranger's 5 bad guesses would lock out everyone: when the peer is
+/// loopback and a Tailscale login is present, charge that login instead. The header is
+/// only trusted from loopback; from any other address it is ignored, so a LAN client
+/// cannot pick its own bucket. (Tagged nodes carry no login and share the loopback bucket.)
+pub fn peer_key(peer: IpAddr, headers: &HeaderMap) -> PeerKey {
+    if peer.is_loopback()
+        && let Some(login) = headers
+            .get(TS_LOGIN_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && l.len() <= MAX_TS_LOGIN_LEN)
+    {
+        return PeerKey::TsUser(login.to_ascii_lowercase());
+    }
+    PeerKey::Ip(peer)
 }
 
 struct PairTicket {
@@ -142,7 +178,12 @@ impl AuthState {
     }
 
     /// Attempt to redeem the one-time pairing code, rate limited per peer IP.
-    pub fn redeem_pair_code(&self, candidate: &str, peer: IpAddr) -> Result<(), StatusCode> {
+    pub fn redeem_pair_code(
+        &self,
+        candidate: &str,
+        peer: impl Into<PeerKey>,
+    ) -> Result<(), StatusCode> {
+        let peer = peer.into();
         let normalized = candidate.trim().to_ascii_uppercase();
         if normalized.is_empty() {
             return Err(StatusCode::BAD_REQUEST);
@@ -393,6 +434,48 @@ mod tests {
         // An already tracked, not locked peer can still pair.
         let tracked = IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000));
         assert_eq!(auth.redeem_pair_code("ABCD-2345", tracked), Ok(()));
+    }
+
+    fn hdrs(login: Option<&str>) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        if let Some(l) = login {
+            h.insert("tailscale-user-login", HeaderValue::from_str(l).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn peer_key_trusts_the_tailscale_login_only_from_loopback() {
+        let lo: IpAddr = "127.0.0.1".parse().unwrap();
+        let lan: IpAddr = "192.0.2.7".parse().unwrap();
+        assert_eq!(
+            peer_key(lo, &hdrs(Some(" Alice@Example.com "))),
+            PeerKey::TsUser("alice@example.com".into())
+        );
+        assert_eq!(peer_key(lo, &hdrs(None)), PeerKey::Ip(lo));
+        assert_eq!(peer_key(lo, &hdrs(Some(""))), PeerKey::Ip(lo));
+        assert_eq!(peer_key(lo, &hdrs(Some(&"a".repeat(257)))), PeerKey::Ip(lo));
+        // A LAN client cannot choose its own bucket by sending the header.
+        assert_eq!(peer_key(lan, &hdrs(Some("alice"))), PeerKey::Ip(lan));
+    }
+
+    #[test]
+    fn behind_a_loopback_proxy_one_tailscale_user_cannot_lock_out_another() {
+        let auth = AuthState::for_test("tok123", "ABCD-2345");
+        let lo: IpAddr = "127.0.0.1".parse().unwrap();
+        let mallory = peer_key(lo, &hdrs(Some("mallory@example.com")));
+        let alice = peer_key(lo, &hdrs(Some("alice@example.com")));
+        for _ in 0..5 {
+            assert_eq!(
+                auth.redeem_pair_code("BAD1-BAD2", mallory.clone()),
+                Err(StatusCode::UNAUTHORIZED)
+            );
+        }
+        assert_eq!(
+            auth.redeem_pair_code("ABCD-2345", mallory),
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
+        assert_eq!(auth.redeem_pair_code("ABCD-2345", alice), Ok(()));
     }
 
     #[test]

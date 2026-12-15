@@ -229,6 +229,8 @@ tailscale serve --bg 9876
 
 Open `https://<machine-name>.<your-tailnet>.ts.net` on the phone and enter the code from `koudai pair`. (The pairing URLs printed in the terminal point at the loopback address in this mode, so type the code instead of scanning that QR. The **+ Device** QR inside the app is built from the address the browser used, so from an already-paired phone it carries the tailnet name.) Stop serving with `tailscale serve --https=443 off`.
 
+Pairing attempts are rate limited per source address, but behind a local proxy every client arrives from `127.0.0.1`. When the connection comes from loopback and carries the `Tailscale-User-Login` header that `tailscale serve` adds (it strips any copy a client sends), koudai counts the 5-try lockout per Tailscale login instead, so one tailnet member cannot lock everyone else out. The header is ignored from any non-loopback address. Tagged devices have no login and share one bucket. Any local process can set that header itself, which only gives it extra pairing guesses against a code that expires in 120 s.
+
 > `tailscale serve` only exposes the app inside your tailnet. Do **not** use `tailscale funnel` for this: that publishes it to the public internet.
 
 ## API overview
