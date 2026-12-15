@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -76,6 +77,16 @@ impl Config {
         expand_tilde(&self.shared_dir)
     }
 
+    /// Listen address. Parsing `bind` as an `IpAddr` (not `"{bind}:{port}"`) keeps IPv6 working.
+    pub fn socket_addr(&self) -> Result<SocketAddr, String> {
+        let ip: IpAddr = self
+            .bind
+            .trim_matches(['[', ']'])
+            .parse()
+            .map_err(|e| format!("invalid bind address {:?}: {e}", self.bind))?;
+        Ok(SocketAddr::new(ip, self.port))
+    }
+
     pub fn max_upload_bytes(&self) -> usize {
         self.max_upload_mb
             .saturating_mul(1024 * 1024)
@@ -129,6 +140,16 @@ pub fn load_or_create(path: &Path) -> Result<Config, String> {
         .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))
 }
 
+/// `--init-config`: write the defaults only if `path` does not exist. Returns whether it wrote.
+/// Never replaces an existing file (it holds the user's action allowlist).
+pub fn init_config(path: &Path) -> Result<bool, String> {
+    if path.exists() {
+        return Ok(false);
+    }
+    write_default_config(path, &Config::default())?;
+    Ok(true)
+}
+
 pub fn write_default_config(path: &Path, cfg: &Config) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -151,6 +172,52 @@ mod tests {
         assert_eq!(parsed.port, 9876);
         assert_eq!(parsed.actions.len(), 3);
         assert_eq!(parsed.actions[0].id, "uptime");
+    }
+
+    #[test]
+    fn socket_addr_supports_ipv4_ipv6_and_rejects_garbage() {
+        let with = |bind: &str| Config {
+            bind: bind.to_string(),
+            port: 9876,
+            ..Config::default()
+        };
+        assert_eq!(
+            with("0.0.0.0").socket_addr().unwrap().to_string(),
+            "0.0.0.0:9876"
+        );
+        assert_eq!(
+            with("192.168.1.10").socket_addr().unwrap().to_string(),
+            "192.168.1.10:9876"
+        );
+        assert_eq!(with("::").socket_addr().unwrap().to_string(), "[::]:9876");
+        assert_eq!(
+            with("[::1]").socket_addr().unwrap().to_string(),
+            "[::1]:9876"
+        );
+        assert_eq!(
+            with("fd7a:115c:a1e0::1").socket_addr().unwrap().to_string(),
+            "[fd7a:115c:a1e0::1]:9876"
+        );
+        assert!(with("not-an-ip").socket_addr().is_err());
+        assert!(with("").socket_addr().is_err());
+    }
+
+    #[test]
+    fn init_config_never_overwrites_an_existing_file() {
+        let dir = std::env::temp_dir().join(format!("koudai-init-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("nested/config.toml");
+
+        assert_eq!(init_config(&path), Ok(true));
+        assert!(toml::from_str::<Config>(&fs::read_to_string(&path).unwrap()).is_ok());
+
+        let custom =
+            "port = 1234\n[[actions]]\nid = \"mine\"\nlabel = \"Mine\"\nprogram = \"true\"\n";
+        fs::write(&path, custom).unwrap();
+        assert_eq!(init_config(&path), Ok(false));
+        assert_eq!(fs::read_to_string(&path).unwrap(), custom);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
