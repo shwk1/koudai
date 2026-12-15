@@ -349,13 +349,46 @@ mod tests {
                 group: None,
             },
             ActionConfig {
+                id: "stderr-only".to_string(),
+                label: "Stderr Only".to_string(),
+                program: "python3".to_string(),
+                args: vec![
+                    "-c".to_string(),
+                    "import sys; sys.stderr.write('only-err')".to_string(),
+                ],
+                timeout_secs: 5,
+                confirm: false,
+                group: None,
+            },
+            ActionConfig {
+                id: "exact-cap".to_string(),
+                label: "Exact Cap".to_string(),
+                program: "python3".to_string(),
+                args: vec![
+                    "-c".to_string(),
+                    "import sys; sys.stdout.write('x' * 65536)".to_string(),
+                ],
+                timeout_secs: 5,
+                confirm: false,
+                group: None,
+            },
+            ActionConfig {
                 id: "big".to_string(),
                 label: "Big".to_string(),
                 program: "python3".to_string(),
                 args: vec![
                     "-c".to_string(),
-                    "import sys; sys.stdout.write('é' * 40000)".to_string(),
+                    "import sys; sys.stdout.write('a' + 'é' * 40000)".to_string(),
                 ],
+                timeout_secs: 5,
+                confirm: false,
+                group: None,
+            },
+            ActionConfig {
+                id: "fail-cmd".to_string(),
+                label: "Fail".to_string(),
+                program: "false".to_string(),
+                args: vec![],
                 timeout_secs: 5,
                 confirm: false,
                 group: None,
@@ -365,10 +398,24 @@ mod tests {
         assert!(both.ok);
         assert_eq!(both.output, "out\nerr");
 
+        let stderr_only = run_allowlisted(&actions, "stderr-only").await.unwrap();
+        assert!(stderr_only.ok);
+        assert_eq!(stderr_only.output, "only-err");
+
+        let exact = run_allowlisted(&actions, "exact-cap").await.unwrap();
+        assert!(exact.ok);
+        assert_eq!(exact.output.len(), 65536);
+        assert!(!exact.output.contains("[truncated]"));
+
         let big = run_allowlisted(&actions, "big").await.unwrap();
         assert!(big.ok);
         assert!(big.output.contains("[truncated]"));
-        // 64 KiB cap + truncation suffix
         assert!(big.output.len() > 60_000 && big.output.len() < 66_000);
+
+        use tokio::io::AsyncReadExt;
+        let mut reader = spawn_allowlisted_stream(&actions, "fail-cmd").unwrap();
+        let mut body = String::new();
+        reader.read_to_string(&mut body).await.unwrap();
+        assert!(body.contains("\"ok\":false"), "{body}");
     }
 }

@@ -402,6 +402,21 @@ mod tests {
             "ORIGINAL"
         );
         assert!(!tmp.exists(), "temp file must be cleaned up");
+
+        // No-extension collision produces README-1 (kills !s.is_empty() guard)
+        std::fs::write(root.join("README"), "v0").unwrap();
+        let tmp2 = root.join(".uploading-readme");
+        std::fs::write(&tmp2, "v1").unwrap();
+        let committed = commit_unique(&root, &tmp2, "README").await.unwrap();
+        assert_eq!(committed.file_name().unwrap(), "README-1");
+
+        // Missing tmp file returns INTERNAL_SERVER_ERROR, not CONFLICT
+        let missing = root.join(".uploading-missing");
+        assert_eq!(
+            commit_unique(&root, &missing, "other.txt").await,
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

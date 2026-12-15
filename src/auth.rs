@@ -368,6 +368,9 @@ mod tests {
         let c1 = a4.current_pair_code().unwrap();
         assert_eq!(c1.len(), 9);
         assert_eq!(c1.as_bytes()[4], b'-');
+        // Calling current_pair_code again before expiry returns the same code
+        assert_eq!(a4.current_pair_code().unwrap(), c1);
+
         let c2 = a4.mint_pair_code().unwrap();
         assert_eq!(c2.len(), 9);
         assert_eq!(c2.as_bytes()[4], b'-');
@@ -377,6 +380,42 @@ mod tests {
             Ok(a4.session_token.as_str())
         );
 
+        // Expired code is rejected and current_pair_code mints a fresh one
+        {
+            let mut g = a4.pair_code.lock().unwrap();
+            *g = Some(PairTicket {
+                code: "EXPD-1234".to_string(),
+                expires_at: Some(Instant::now() - Duration::from_secs(1)),
+            });
+        }
+        assert_eq!(
+            a4.redeem_pair_code("EXPD-1234"),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        assert!(a4.current_pair_code().is_none());
+
+        // Alphabet distribution check (kills `%` -> `/` in random_pair_code)
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..24 {
+            let code = random_pair_code().unwrap();
+            for ch in code.chars().filter(|&c| c != '-') {
+                seen.insert(ch);
+            }
+        }
+        assert!(seen.len() > 10, "pair code alphabet too narrow: {seen:?}");
+
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn four_failures_do_not_lock_out() {
+        let auth = AuthState::for_test("tok123", "ABCD-2345");
+        for _ in 0..4 {
+            assert_eq!(
+                auth.redeem_pair_code("BAD1-BAD2"),
+                Err(StatusCode::UNAUTHORIZED)
+            );
+        }
+        assert_eq!(auth.redeem_pair_code("ABCD-2345").as_deref(), Ok("tok123"));
     }
 }
