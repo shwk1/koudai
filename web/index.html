@@ -253,6 +253,12 @@
     }
     .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width .12s linear; }
 
+    .quota-prov { margin-top: 10px; }
+    .quota-prov h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+    .quota-fill { background: var(--ok); }
+    .quota-fill.warn { background: var(--warn); }
+    .quota-fill.low { background: var(--err); }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
     }
@@ -286,6 +292,14 @@
     </header>
 
     <div id="sys-bar" class="sys-bar hidden" aria-label="Host telemetry"></div>
+
+    <div id="quotas-card" class="card hidden" aria-label="AI quotas">
+      <div class="row-between">
+        <strong>AI Quotas</strong>
+        <button class="small" id="btn-quotas-refresh" title="Refresh quotas" aria-label="Refresh quotas">&#8635;</button>
+      </div>
+      <div id="quotas-body"></div>
+    </div>
 
     <div id="pair-banner" class="card hidden">
       <div class="row-between">
@@ -463,6 +477,8 @@
       $('pair-banner').classList.add('hidden');
       $('sys-bar').innerHTML = '';
       $('sys-bar').classList.add('hidden');
+      $('quotas-body').textContent = '';
+      $('quotas-card').classList.add('hidden');
       lastPairCopyValue = '';
       $('error-view').classList.add('hidden');
       $('app-view').classList.add('hidden');
@@ -912,6 +928,90 @@
       copyText($('clip-text').value, 'Copied on phone');
     });
 
+    // ---- AI quotas: every string goes through textContent (never innerHTML). ----
+    function qEl(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+    function fmtReset(iso) {
+      const t = Date.parse(iso);
+      return Number.isNaN(t) ? '' : 'resets ' + new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+    function fmtTokens(n) {
+      n = Number(n) || 0;
+      return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+    }
+    function quotaRow(label, right, pct) {
+      const row = qEl('div', 'quota-row');
+      row.style.marginTop = '8px';
+      const head = qEl('div', 'row-between');
+      head.append(qEl('span', '', label), qEl('span', 'muted', right));
+      row.append(head);
+      if (pct !== null) {
+        const track = qEl('div', 'progress-track');
+        track.setAttribute('role', 'progressbar');
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '100');
+        track.setAttribute('aria-valuenow', String(pct));
+        const fill = qEl('div', 'progress-fill quota-fill' + (pct <= 10 ? ' low' : pct <= 30 ? ' warn' : ''));
+        fill.style.width = pct + '%';
+        track.append(fill);
+        row.append(track);
+      }
+      return row;
+    }
+    function renderQuotaProvider(title, p, build) {
+      const sec = qEl('div', 'quota-prov');
+      sec.append(qEl('h3', '', title));
+      if (!p.ok || !p.data) {
+        sec.append(qEl('div', 'muted', 'Unavailable: ' + (typeof p.error === 'string' ? p.error : 'error')));
+      } else {
+        try { build(sec, p.data); } catch (_) { sec.append(qEl('div', 'muted', 'Unavailable: unexpected data')); }
+      }
+      return sec;
+    }
+    function renderQuotas(q) {
+      const body = $('quotas-body');
+      body.textContent = '';
+      const has = q && typeof q === 'object' && (q.agy || q.deepseek || q.claude_code);
+      $('quotas-card').classList.toggle('hidden', !has);
+      if (!has) return;
+      if (q.agy) body.append(renderQuotaProvider('AGY', q.agy, (sec, groups) => {
+        let n = 0;
+        for (const g of groups) for (const b of (g.buckets || [])) {
+          const f = typeof b.remaining_fraction === 'number' ? Math.max(0, Math.min(1, b.remaining_fraction)) : null;
+          const pct = f === null ? null : Math.round(f * 100);
+          const name = b.name || b.id || 'bucket';
+          const win = typeof b.window === 'string' ? ' (' + b.window + ')' : '';
+          const right = (pct === null ? 'n/a' : pct + '% left') + (b.reset_time ? ' · ' + fmtReset(b.reset_time) : '');
+          sec.append(quotaRow(name + win, right, pct));
+          n++;
+        }
+        if (!n) sec.append(qEl('div', 'muted', 'No buckets reported'));
+      }));
+      if (q.deepseek) body.append(renderQuotaProvider('DeepSeek', q.deepseek, (sec, d) => {
+        const bal = d.balances || [];
+        if (!bal.length) sec.append(qEl('div', 'muted', 'No balance reported'));
+        for (const b of bal) sec.append(quotaRow('Balance', String(b.total_balance) + ' ' + String(b.currency) + (d.is_available === false ? ' · unavailable' : ''), null));
+      }));
+      if (q.claude_code) body.append(renderQuotaProvider('Claude Code', q.claude_code, (sec, d) => {
+        const tot = (t) => (t.input_tokens || 0) + (t.output_tokens || 0) + (t.cache_read_input_tokens || 0) + (t.cache_creation_input_tokens || 0);
+        sec.append(quotaRow('Last 5h', fmtTokens(tot(d['5h'])) + ' tokens · ' + ((d['5h'] || {}).messages || 0) + ' msgs', null));
+        sec.append(quotaRow('Last 24h', fmtTokens(tot(d['24h'])) + ' tokens · ' + ((d['24h'] || {}).messages || 0) + ' msgs', null));
+        sec.append(qEl('div', 'muted', 'Local estimate from session logs, not the official quota.'));
+      }));
+    }
+    async function loadQuotas(refresh) {
+      try {
+        const res = await api('/api/quotas' + (refresh ? '?refresh=1' : ''));
+        if (!res.ok) { if (refresh) toast('Quotas unavailable (HTTP ' + res.status + ')'); return; }
+        renderQuotas(await res.json());
+      } catch (err) { if (refresh) reportError(err); }
+    }
+    $('btn-quotas-refresh').addEventListener('click', () => loadQuotas(true));
+
     let statusTimer = null;
     async function loadStatus() {
       try {
@@ -973,6 +1073,7 @@
         showApp();
         await loadDeck();
         loadStatus();
+        loadQuotas(false);
         startStatusPolling();
       } catch (err) {
         if (err && err.message === 'Unauthorized') return;
