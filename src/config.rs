@@ -21,6 +21,7 @@ pub struct QuotasConfig {
     pub agy: bool,
     pub deepseek: bool,
     pub claude_code: bool,
+    pub claude_plan: bool,
     pub cache_ttl_secs: u64,
 }
 
@@ -30,6 +31,7 @@ impl Default for QuotasConfig {
             agy: false,
             deepseek: false,
             claude_code: false,
+            claude_plan: false,
             cache_ttl_secs: 90,
         }
     }

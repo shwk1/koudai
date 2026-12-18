@@ -255,9 +255,41 @@
 
     .quota-prov { margin-top: 10px; }
     .quota-prov h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-    .quota-fill { background: var(--ok); }
-    .quota-fill.warn { background: var(--warn); }
-    .quota-fill.low { background: var(--err); }
+    .quota-rings { display: flex; flex-wrap: nowrap; gap: 6px 14px; margin-top: 8px; overflow-x: auto; padding-bottom: 2px; }
+    .quota-block { flex: none; }
+    .quota-group { font-size: 11px; font-weight: 600; margin-bottom: 4px; white-space: nowrap; }
+    .quota-set { display: flex; flex-wrap: nowrap; gap: 4px; }
+    .quota-ring-item { flex: none; width: 66px; text-align: center; font-size: 11px; line-height: 1.25; }
+    .quota-ring {
+      --c: var(--ok);
+      width: 54px; height: 54px; margin: 0 auto 4px; border-radius: 50%;
+      display: grid; place-items: center;
+      background: conic-gradient(var(--c) calc(var(--p, 0) * 1%), var(--border) 0);
+    }
+    .quota-ring.warn { --c: var(--warn); }
+    .quota-ring.low { --c: var(--err); }
+    .quota-ring-val {
+      width: 42px; height: 42px; border-radius: 50%; background: var(--card);
+      display: grid; place-items: center; font-weight: 600; font-size: 12px;
+    }
+    .quota-local { margin-top: 8px; font-size: 11px; }
+    .wallet {
+      display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    }
+    .wallet + .wallet { margin-top: 8px; }
+    .wallet-icon {
+      flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center;
+      background: var(--card-hover); border: 1px solid var(--border); color: var(--accent);
+    }
+    .wallet-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .wallet-info { min-width: 0; }
+    .wallet-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+    .wallet-amount { font-size: 20px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .wallet-cur { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 5px; }
+    .wallet-sub { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+    .wallet-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+    .wallet-dot.off { background: var(--err); }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
@@ -937,30 +969,30 @@
     }
     function fmtReset(iso) {
       const t = Date.parse(iso);
-      return Number.isNaN(t) ? '' : 'resets ' + new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      if (Number.isNaN(t)) return '';
+      const m = Math.round((t - Date.now()) / 60000);
+      if (m <= 0) return 'resetting';
+      return m < 60 ? 'in ' + m + 'm' : m < 2880 ? 'in ' + Math.round(m / 60) + 'h' : 'in ' + Math.round(m / 1440) + 'd';
     }
     function fmtTokens(n) {
       n = Number(n) || 0;
       return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
     }
-    function quotaRow(label, right, pct) {
-      const row = qEl('div', 'quota-row');
-      row.style.marginTop = '8px';
-      const head = qEl('div', 'row-between');
-      head.append(qEl('span', '', label), qEl('span', 'muted', right));
-      row.append(head);
-      if (pct !== null) {
-        const track = qEl('div', 'progress-track');
-        track.setAttribute('role', 'progressbar');
-        track.setAttribute('aria-valuemin', '0');
-        track.setAttribute('aria-valuemax', '100');
-        track.setAttribute('aria-valuenow', String(pct));
-        const fill = qEl('div', 'progress-fill quota-fill' + (pct <= 10 ? ' low' : pct <= 30 ? ' warn' : ''));
-        fill.style.width = pct + '%';
-        track.append(fill);
-        row.append(track);
-      }
-      return row;
+    // Donut of the remaining fraction; pct === null renders an empty "n/a" ring.
+    function quotaRing(label, sub, pct, fullName) {
+      const item = qEl('div', 'quota-ring-item');
+      const ring = qEl('div', 'quota-ring' + (pct === null ? '' : pct <= 10 ? ' low' : pct <= 30 ? ' warn' : ''));
+      ring.style.setProperty('--p', String(pct ?? 0));
+      ring.setAttribute('role', 'progressbar');
+      ring.setAttribute('aria-valuemin', '0');
+      ring.setAttribute('aria-valuemax', '100');
+      if (pct !== null) ring.setAttribute('aria-valuenow', String(pct));
+      ring.setAttribute('aria-label', fullName + ' remaining');
+      ring.title = fullName;
+      ring.append(qEl('span', 'quota-ring-val', pct === null ? 'n/a' : pct + '%'));
+      item.append(ring, qEl('div', '', label));
+      if (sub) item.append(qEl('div', 'muted', sub));
+      return item;
     }
     function renderQuotaProvider(title, p, build) {
       const sec = qEl('div', 'quota-prov');
@@ -972,36 +1004,113 @@
       }
       return sec;
     }
+    function fmtMoney(v) {
+      const n = Number.parseFloat(v);
+      return Number.isFinite(n) ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(v ?? '');
+    }
+    function walletIcon() {
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      for (const d of ['M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1', 'M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4']) {
+        const path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', d);
+        svg.append(path);
+      }
+      return svg;
+    }
+    // Flat "wallet" tile: icon, label, big amount, status dot + breakdown.
+    function walletTile(amount, currency, detail, ok) {
+      const tile = qEl('div', 'wallet');
+      const icon = qEl('div', 'wallet-icon');
+      icon.append(walletIcon());
+      const info = qEl('div', 'wallet-info');
+      info.append(qEl('div', 'wallet-label', 'DeepSeek wallet'));
+      if (amount !== null) {
+        const amt = qEl('div', 'wallet-amount');
+        amt.append(qEl('span', 'wallet-cur', currency), qEl('span', '', amount));
+        info.append(amt);
+      }
+      const sub = qEl('div', 'wallet-sub');
+      sub.append(qEl('span', 'wallet-dot' + (ok ? '' : ' off')), qEl('span', '', detail));
+      info.append(sub);
+      tile.append(icon, info);
+      return tile;
+    }
+    function renderWallet(p) {
+      const sec = qEl('div', 'quota-prov');
+      const fail = (msg) => walletTile(null, '', 'Unavailable: ' + msg, false);
+      if (!p.ok || !p.data) { sec.append(fail(typeof p.error === 'string' ? p.error : 'error')); return sec; }
+      const bal = Array.isArray(p.data.balances) ? p.data.balances : [];
+      if (!bal.length) sec.append(fail('no balance reported'));
+      for (const b of bal) {
+        const detail = 'granted ' + fmtMoney(b.granted_balance) + ' \u00b7 topped up ' + fmtMoney(b.topped_up_balance) + (p.data.is_available === false ? ' \u00b7 unavailable' : '');
+        sec.append(walletTile(fmtMoney(b.total_balance), String(b.currency ?? ''), detail, p.data.is_available !== false));
+      }
+      return sec;
+    }
     function renderQuotas(q) {
       const body = $('quotas-body');
       body.textContent = '';
-      const has = q && typeof q === 'object' && (q.agy || q.deepseek || q.claude_code);
+      const has = q && typeof q === 'object' && (q.agy || q.deepseek || q.claude_code || q.claude_plan);
       $('quotas-card').classList.toggle('hidden', !has);
       if (!has) return;
-      if (q.agy) body.append(renderQuotaProvider('AGY', q.agy, (sec, groups) => {
+      if (q.agy) body.append(renderQuotaProvider('Antigravity', q.agy, (sec, groups) => {
+        // One horizontal line: each group is a block (label on top, its rings side by side).
+        const rings = qEl('div', 'quota-rings');
         let n = 0;
-        for (const g of groups) for (const b of (g.buckets || [])) {
-          const f = typeof b.remaining_fraction === 'number' ? Math.max(0, Math.min(1, b.remaining_fraction)) : null;
-          const pct = f === null ? null : Math.round(f * 100);
-          const name = b.name || b.id || 'bucket';
-          const win = typeof b.window === 'string' ? ' (' + b.window + ')' : '';
-          const right = (pct === null ? 'n/a' : pct + '% left') + (b.reset_time ? ' · ' + fmtReset(b.reset_time) : '');
-          sec.append(quotaRow(name + win, right, pct));
-          n++;
+        for (const g of groups) {
+          const bs = g.buckets || [];
+          if (!bs.length) continue;
+          const block = qEl('div', 'quota-block');
+          if (typeof g.name === 'string' && g.name) block.append(qEl('div', 'quota-group muted', g.name));
+          const set = qEl('div', 'quota-set');
+          for (const b of bs) {
+            const f = typeof b.remaining_fraction === 'number' ? Math.max(0, Math.min(1, b.remaining_fraction)) : null;
+            const pct = f === null ? null : Math.round(f * 100);
+            const name = b.name || b.id || 'bucket';
+            const label = typeof b.window === 'string' && b.window ? b.window.charAt(0).toUpperCase() + b.window.slice(1) : name;
+            set.append(quotaRing(label, b.reset_time ? fmtReset(b.reset_time) : '', pct, name));
+            n++;
+          }
+          block.append(set);
+          rings.append(block);
         }
-        if (!n) sec.append(qEl('div', 'muted', 'No buckets reported'));
+        if (n) sec.append(rings); else sec.append(qEl('div', 'muted', 'No buckets reported'));
       }));
-      if (q.deepseek) body.append(renderQuotaProvider('DeepSeek', q.deepseek, (sec, d) => {
-        const bal = d.balances || [];
-        if (!bal.length) sec.append(qEl('div', 'muted', 'No balance reported'));
-        for (const b of bal) sec.append(quotaRow('Balance', String(b.total_balance) + ' ' + String(b.currency) + (d.is_available === false ? ' · unavailable' : ''), null));
-      }));
-      if (q.claude_code) body.append(renderQuotaProvider('Claude Code', q.claude_code, (sec, d) => {
-        const tot = (t) => (t.input_tokens || 0) + (t.output_tokens || 0) + (t.cache_read_input_tokens || 0) + (t.cache_creation_input_tokens || 0);
-        sec.append(quotaRow('Last 5h', fmtTokens(tot(d['5h'])) + ' tokens · ' + ((d['5h'] || {}).messages || 0) + ' msgs', null));
-        sec.append(quotaRow('Last 24h', fmtTokens(tot(d['24h'])) + ' tokens · ' + ((d['24h'] || {}).messages || 0) + ' msgs', null));
-        sec.append(qEl('div', 'muted', 'Local estimate from session logs, not the official quota.'));
-      }));
+      if (q.claude_plan || q.claude_code) {
+        const sec = qEl('div', 'quota-prov');
+        sec.append(qEl('h3', '', 'Claude Code'));
+        const fail = (p) => qEl('div', 'muted', 'Unavailable: ' + (typeof p.error === 'string' ? p.error : 'error'));
+        if (q.claude_plan) {
+          const p = q.claude_plan;
+          if (!p.ok || !p.data) sec.append(fail(p));
+          else {
+            const rings = qEl('div', 'quota-rings');
+            for (const [key, label] of [['five_hour', '5h'], ['seven_day', 'Weekly']]) {
+              const w = p.data[key];
+              const used = w && typeof w.used_pct === 'number' ? w.used_pct : null;
+              const pct = used === null ? null : Math.max(0, Math.min(100, Math.round(100 - used)));
+              rings.append(quotaRing(label, w && w.resets_at ? fmtReset(w.resets_at) : '', pct, label + ' plan quota'));
+            }
+            sec.append(rings);
+          }
+        }
+        if (q.claude_code) {
+          const c = q.claude_code;
+          if (!c.ok || !c.data) sec.append(fail(c));
+          else {
+            const d = c.data;
+            const tot = (t) => { t = t || {}; return (t.input_tokens || 0) + (t.output_tokens || 0) + (t.cache_read_input_tokens || 0) + (t.cache_creation_input_tokens || 0); };
+            const part = (l, t) => l + ' ' + fmtTokens(tot(t)) + ' tok \u00b7 ' + ((t || {}).messages || 0) + ' msgs';
+            sec.append(qEl('div', 'quota-local muted', 'Local: ' + part('5h', d['5h']) + ' \u00b7 ' + part('24h', d['24h'])));
+          }
+        }
+        body.append(sec);
+      }
+      // Wallet goes last: it is a balance, not a quota window.
+      if (q.deepseek) body.append(renderWallet(q.deepseek));
     }
     async function loadQuotas(refresh) {
       try {

@@ -415,6 +415,7 @@ async fn quotas_requires_auth_and_leaks_no_secret_or_path() {
         agy: true,
         deepseek: true,
         claude_code: true,
+        claude_plan: true,
         ..QuotasConfig::default()
     };
     let h = harness_with(1, quotas).await;
@@ -436,6 +437,15 @@ async fn quotas_requires_auth_and_leaks_no_secret_or_path() {
         std::env::var("HOME").unwrap_or_default(),
     ];
     secrets.extend(std::env::var("DEEPSEEK_API_KEY").ok()); // the real key, if the dev has one
+    // The real Claude Code login token, if this machine has one (claude_plan reads it).
+    let creds = std::path::Path::new(&std::env::var("HOME").unwrap_or_default())
+        .join(".claude/.credentials.json");
+    if let Ok(raw) = std::fs::read_to_string(creds)
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(t) = v["claudeAiOauth"]["accessToken"].as_str()
+    {
+        secrets.push(t.to_string());
+    }
     for s in secrets.iter().filter(|s| s.len() > 1) {
         assert!(!text.contains(s.as_str()), "response leaked {s:?}: {text}");
     }

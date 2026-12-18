@@ -17,6 +17,7 @@ const MIN_TTL_SECS: u64 = 15;
 const MIN_REFRESH_GAP: Duration = Duration::from_secs(10);
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(5);
 const DEEPSEEK_URL: &str = "https://api.deepseek.com/user/balance";
+const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 
 type Fail = &'static str;
 
@@ -55,14 +56,20 @@ impl QuotasCache {
 }
 
 async fn fetch_all(cfg: &QuotasConfig) -> Value {
-    let (agy, ds, cc) = tokio::join!(
+    let (agy, ds, cc, cp) = tokio::join!(
         provider(cfg.agy, agy()),
         provider(cfg.deepseek, deepseek()),
         provider(cfg.claude_code, claude_code()),
+        provider(cfg.claude_plan, claude_plan()),
     );
     let mut m = Map::new();
     m.insert("fetched_at".into(), json!(unix_now()));
-    for (name, v) in [("agy", agy), ("deepseek", ds), ("claude_code", cc)] {
+    for (name, v) in [
+        ("agy", agy),
+        ("deepseek", ds),
+        ("claude_code", cc),
+        ("claude_plan", cp),
+    ] {
         if let Some(v) = v {
             m.insert(name.into(), v);
         }
@@ -343,6 +350,62 @@ async fn claude_code() -> Result<Value, Fail> {
     serde_json::to_value(usage).map_err(|_| "scan failed")
 }
 
+// ---------- Claude plan (OAuth usage) ----------
+
+/// Token from the contents of `~/.claude/.credentials.json`. Pure: never refreshes or writes.
+fn claude_token(raw: &str, now_ms: u64) -> Result<String, Fail> {
+    let v: Value = serde_json::from_str(raw).map_err(|_| "Claude login not found")?;
+    let oauth = v.get("claudeAiOauth").ok_or("Claude login not found")?;
+    let tok = oauth
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .ok_or("Claude login not found")?;
+    if oauth
+        .get("expiresAt")
+        .and_then(Value::as_u64)
+        .is_some_and(|e| e <= now_ms)
+    {
+        return Err("Claude session expired, open Claude Code");
+    }
+    // Same rule as `deepseek_key`: the token lands inside a quoted curl-config value.
+    if tok.is_empty() || tok.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
+        return Err("Claude token invalid");
+    }
+    Ok(tok.to_string())
+}
+
+fn parse_claude_plan(raw: &[u8]) -> Result<Value, Fail> {
+    let v: Value = serde_json::from_slice(raw).map_err(|_| "unexpected response")?;
+    let win = |k: &str| {
+        let w = v.get(k)?;
+        let used = w.get("utilization")?.as_f64()?;
+        let reset = w.get("resets_at").and_then(Value::as_str);
+        Some(json!({"used_pct": used, "resets_at": reset}))
+    };
+    let (five, seven) = (win("five_hour"), win("seven_day"));
+    if five.is_none() && seven.is_none() {
+        return Err("unexpected response");
+    }
+    Ok(json!({"five_hour": five, "seven_day": seven}))
+}
+
+async fn claude_plan() -> Result<Value, Fail> {
+    let path = home_dir().join(".claude/.credentials.json");
+    let raw = tokio::fs::read_to_string(path)
+        .await
+        .map_err(|_| "Claude login not found")?;
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+    let token = claude_token(&raw, ms)?;
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sS", "--max-time", "5", "-K", "-"]);
+    let cfg = format!(
+        "header = \"Authorization: Bearer {token}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\nurl = \"{CLAUDE_USAGE_URL}\"\n"
+    );
+    parse_claude_plan(&run(cmd, Some(cfg)).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,6 +525,55 @@ mod tests {
             deepseek_key(Ok("sk-abc123".into())).as_deref(),
             Ok("sk-abc123")
         );
+    }
+
+    #[test]
+    fn claude_token_validates_credentials_fixture() {
+        let now = 1_000_000;
+        let ok = |t: &str, exp: u64| {
+            format!(
+                r#"{{"claudeAiOauth":{{"accessToken":"{t}","refreshToken":"r","expiresAt":{exp}}},"x":1}}"#
+            )
+        };
+        assert_eq!(claude_token("{}", now), Err("Claude login not found"));
+        assert_eq!(claude_token("nope", now), Err("Claude login not found"));
+        assert_eq!(
+            claude_token(r#"{"claudeAiOauth":{}}"#, now),
+            Err("Claude login not found")
+        );
+        assert_eq!(
+            claude_token(&ok("tok", now), now),
+            Err("Claude session expired, open Claude Code")
+        );
+        for bad in ["", "a\\\"b", "a\\\\b", "a\\nb"] {
+            assert_eq!(
+                claude_token(&ok(bad, now + 1), now),
+                Err("Claude token invalid"),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            claude_token(&ok("sk-ant-x", now + 1), now).as_deref(),
+            Ok("sk-ant-x")
+        );
+    }
+
+    #[test]
+    fn claude_plan_parses_usage_fixture() {
+        let full = br#"{"five_hour":{"utilization":14.0,"resets_at":"2026-12-18T15:40:00+00:00","x":null},
+            "seven_day":{"utilization":64.0,"resets_at":"2026-12-19T22:00:00+00:00"},"seven_day_opus":null}"#;
+        let v = parse_claude_plan(full).unwrap();
+        assert_eq!(v["five_hour"]["used_pct"], 14.0);
+        assert_eq!(v["seven_day"]["resets_at"], "2026-12-19T22:00:00+00:00");
+
+        let one = br#"{"five_hour":null,"seven_day":{"utilization":3.5,"resets_at":null}}"#;
+        let v = parse_claude_plan(one).unwrap();
+        assert!(v["five_hour"].is_null());
+        assert!(v["seven_day"]["resets_at"].is_null());
+
+        let err = br#"{"type":"error","error":{"type":"authentication_error"}}"#;
+        assert_eq!(parse_claude_plan(err), Err("unexpected response"));
+        assert_eq!(parse_claude_plan(b"x"), Err("unexpected response"));
     }
 
     #[test]
