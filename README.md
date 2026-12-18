@@ -1,4 +1,4 @@
-# Koudai (口袋) — `v1.2.0 "Akari"`
+# Koudai (口袋) — `v1.2.5 "Akari"`
 
 **Your phone as a remote control for your Linux box — no App Store, no Node, no cloud.**
 
@@ -38,6 +38,7 @@ Real captures from iPhone Safari (installed as a PWA), the pairing CLI and the a
 ### Pairing & security
 - **One-time QR pairing.** On startup the server prints a pairing URL, an `XXXX-XXXX` code and a terminal QR. Scanning it sets an `HttpOnly; SameSite=Strict` session cookie (`Secure` when served over HTTPS).
 - **`koudai pair`** asks the running server for a fresh code (valid **120 s**) to pair another device, without restarting. The PWA's **+ Device** button does the same.
+- **LAN and Tailscale are paired separately.** A phone keeps one session per address, so pairing `192.168.x.x` does not log it in on the Tailscale `100.x` address. `koudai pair` prints a QR for the LAN link; `koudai pair tailscale` prints one for the Tailscale link (the admin panel's Pair tab has a button for each).
 - **Brute-force lockout:** 5 failed pairing attempts lock pairing for 60 s for that source IP only, so a stranger on the network cannot lock out your phone. Up to 1,024 addresses are tracked at once; past that, new addresses are refused rather than any lockout being dropped.
 - **Persistent or ephemeral sessions:** the 256-bit session token lives in `~/.local/state/koudai/session.token` (`0600`). Use `--ephemeral` to keep it in RAM only, or `--rotate-token` to log out every paired device.
 
@@ -76,6 +77,13 @@ If `WAYLAND_DISPLAY` / `DISPLAY` are not in koudai's environment (typical for a 
 
 ### Telemetry
 - `GET /api/status` returns 1-minute load average and RAM usage (from `/proc`), plus GPU name, utilization and VRAM when `nvidia-smi` is available. The PWA shows it in a small header bar. No agent, no daemon, nothing extra to install.
+
+### AI Quotas (opt-in)
+- `GET /api/quotas` and an **AI Quotas** card on the Deck tab, all off by default (`[quotas]` in `config.example.toml`):
+  - **Antigravity** (`agy = true`): remaining 5 h / weekly limits per model group, as rings (runs `agy usage --json`).
+  - **Claude Code**: `claude_plan = true` shows the real plan quota (5 h / weekly) using the local Claude Code login; the token only goes to `api.anthropic.com` (undocumented endpoint, may change). `claude_code = true` adds a local token estimate from `~/.claude/projects`.
+  - **DeepSeek** (`deepseek = true`): wallet balance; reads `DEEPSEEK_API_KEY` from koudai's environment, never from the config file.
+- Results are cached server-side (90 s by default); the phone only ever sees numbers and fixed error strings.
 
 ### Offline-ready PWA
 - A Service Worker (`web/sw.js`) caches the app shell so the PWA opens instantly, and a badge shows whether the server is reachable.
@@ -202,7 +210,8 @@ The server prints its listen address, config path, shared folder, a pairing code
 To pair another device later while the server is running:
 
 ```bash
-koudai pair
+koudai pair            # QR opens the LAN link
+koudai pair tailscale  # QR opens the Tailscale link
 ```
 
 ### CLI reference
@@ -210,7 +219,8 @@ koudai pair
 ```text
 USAGE:
   koudai [OPTIONS]
-  koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
+  koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR (LAN link) from the running server
+  koudai pair tailscale     Same, but the QR opens the Tailscale link (pair each address once)
   koudai doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
   koudai admin [OPTIONS]    Local web panel (127.0.0.1 only): Deck, General, Status, Pair
 
