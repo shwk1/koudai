@@ -37,5 +37,22 @@ Goal: see, rename and revoke each paired phone. Today all phones share one sessi
 - **[M5-4]** Admin Devices tab: list, rename, revoke, revoke all — #90 — *blocked by M5-3, M4-4*.
 - **[M5-5]** Phone UI device name, docs, v1.3.0 prep (ask for the codename) — #91 — *blocked by M5-3; parallel with M5-4*.
 
+## Milestone 6 — Phone widgets (`v1.4`)
+Goal: a richer phone page: what is playing on the PC (with controls), system rings, battery and clock, and a deck whose output is readable. Media control lets the phone trigger new fixed commands, so it is design-first: [ADR 0006](adr/0006-phone-widgets-and-media.md) (written in M6-1).
+- **[M6-1]** ADR 0006: phone widgets and media control — #108 — *maintainer approval gate*.
+- **[M6-2]** Now Playing widget, read-only, end to end (`src/media.rs`, `GET /api/media`) — #109 — *blocked by M6-1*.
+- **[M6-3]** Album art (`GET /api/media/art`, local files only) — #110 — *blocked by M6-2; human review*.
+- **[M6-4]** Media controls: previous, play/pause, next — #111 — *blocked by M6-3; human review*.
+- **[M6-5]** System rings: CPU, RAM, GPU and temperatures (`src/system.rs`) — #112 — parallel with M6-2.
+- **[M6-6]** Battery, clock and uptime widget — #113 — *blocked by M6-5, M6-1*.
+- **[M6-7]** Deck output in a bottom sheet (`web/index.html`) — #114 — parallel.
+- **[M6-8]** Readable output: tables, usage bars, key/value lists — #115 — *blocked by M6-7*.
+- **[M6-9]** Hide noisy lines per action (`hide_lines`) — #116 — parallel.
+- **[M6-10]** Deck buttons with icons, group colors and clearer states — #117 — *blocked by M6-9*.
+- **[M6-11]** Order and hide widgets from the admin panel — #118 — *blocked by M6-2, M6-5, M6-6*.
+- **[M6-12]** Docs, screenshots, v1.4.0 release prep (new minor: ask for the codename) — #119 — *blocked by M6-4, M6-8, M6-10, M6-11; human*.
+
 ## Backlog (not scheduled)
 Raw `config.toml` editor tab, clipboard backend override, clipboard size limit, hot-reloading `max_upload_mb`, a "restart" button, config import/export. Each needs a concrete need before it becomes a ticket.
+
+Claude plan quota: the local Claude Code login token expires when Claude Code is not used for a while, and the card then shows "Claude session expired". Koudai must not refresh that token itself; a possible fix is to keep the last good value and show it as stale with its age.
