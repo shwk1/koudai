@@ -55,3 +55,11 @@ confirm = false
 # args = ["lock-session"]
 # timeout_secs = 5
 # confirm = true
+
+# Optional: usage/quota readouts for GET /api/quotas (every provider is off by default).
+# DEEPSEEK_API_KEY is read from koudai's environment, never from this file.
+# [quotas]
+# agy = false           # runs `agy usage --json`
+# deepseek = false      # balance via api.deepseek.com; needs DEEPSEEK_API_KEY in the env
+# claude_code = false   # token totals (5h/24h) from ~/.claude/projects/*/*.jsonl
+# cache_ttl_secs = 90   # server-side cache; values below 15 are raised to 15

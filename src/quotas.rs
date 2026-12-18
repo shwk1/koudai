@@ -180,12 +180,18 @@ fn parse_deepseek(raw: &[u8]) -> Result<Value, Fail> {
     Ok(json!({"is_available": o.is_available, "balances": o.balance_infos}))
 }
 
-async fn deepseek() -> Result<Value, Fail> {
-    let key = std::env::var("DEEPSEEK_API_KEY").map_err(|_| "DEEPSEEK_API_KEY not set")?;
+/// Split out of `deepseek()` so tests need not mutate the process environment.
+fn deepseek_key(var: Result<String, std::env::VarError>) -> Result<String, Fail> {
+    let key = var.map_err(|_| "DEEPSEEK_API_KEY not set")?;
     // The key lands inside a quoted curl-config value: refuse anything that could break out.
     if key.is_empty() || key.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
         return Err("DEEPSEEK_API_KEY invalid");
     }
+    Ok(key)
+}
+
+async fn deepseek() -> Result<Value, Fail> {
+    let key = deepseek_key(std::env::var("DEEPSEEK_API_KEY"))?;
     let mut cmd = Command::new("curl");
     cmd.args(["-sS", "--max-time", "5", "-K", "-"]);
     let cfg = format!("header = \"Authorization: Bearer {key}\"\nurl = \"{DEEPSEEK_URL}\"\n");
@@ -393,5 +399,107 @@ mod tests {
             (1, 10, 100)
         );
         assert_eq!((acc.h24.messages, acc.h24.output_tokens), (2, 10));
+    }
+
+    /// Plant a cache entry of the given age; the `marker` key tells it apart from a fresh fetch.
+    async fn seed(c: &QuotasCache, age_secs: u64) {
+        let at = Instant::now()
+            .checked_sub(Duration::from_secs(age_secs))
+            .unwrap();
+        *c.0.write().await = Some(Entry {
+            at,
+            report: json!({"marker": true}),
+        });
+    }
+
+    fn cached(v: &Value) -> bool {
+        v.get("marker").is_some()
+    }
+
+    #[tokio::test]
+    async fn cache_honors_ttl_and_debounces_refresh() {
+        let cfg = QuotasConfig::default(); // all providers off: fetch is instant and offline
+        let c = QuotasCache::default();
+        assert!(c.get(&cfg, false).await.get("fetched_at").is_some()); // cold: fetches
+
+        seed(&c, 0).await;
+        assert!(cached(&c.get(&cfg, false).await)); // within TTL
+        assert!(cached(&c.get(&cfg, true).await)); // refresh debounced (< 10 s)
+
+        seed(&c, 11).await;
+        assert!(cached(&c.get(&cfg, false).await)); // still within the 90 s TTL
+        assert!(!cached(&c.get(&cfg, true).await)); // refresh allowed after 10 s
+
+        seed(&c, 91).await;
+        assert!(!cached(&c.get(&cfg, false).await)); // TTL expired
+
+        // cache_ttl_secs below the floor is clamped to MIN_TTL_SECS (15 s).
+        let short = QuotasConfig {
+            cache_ttl_secs: 1,
+            ..QuotasConfig::default()
+        };
+        seed(&c, 14).await;
+        assert!(cached(&c.get(&short, false).await));
+        seed(&c, 16).await;
+        assert!(!cached(&c.get(&short, false).await));
+    }
+
+    #[test]
+    fn deepseek_key_rejects_missing_and_unsafe_values() {
+        use std::env::VarError::NotPresent;
+        assert_eq!(
+            deepseek_key(Err(NotPresent)),
+            Err("DEEPSEEK_API_KEY not set")
+        );
+        for bad in ["", "a\"b", "a\\b", "a\nb", "a\rb"] {
+            assert_eq!(
+                deepseek_key(Ok(bad.into())),
+                Err("DEEPSEEK_API_KEY invalid"),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            deepseek_key(Ok("sk-abc123".into())).as_deref(),
+            Ok("sk-abc123")
+        );
+    }
+
+    #[test]
+    fn scan_claude_reads_only_recent_jsonl_fixtures() {
+        let now = parse_iso("2026-12-18T12:00:00Z").unwrap();
+        let line = |ts: &str, kind: &str| {
+            format!(
+                r#"{{"type":"{kind}","timestamp":"{ts}","message":{{"usage":{{"input_tokens":10,"output_tokens":5}}}}}}"#
+            )
+        };
+        let root = std::env::temp_dir().join(format!("koudai-quotas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (p1, p2) = (root.join("proj-a"), root.join("proj-b"));
+        std::fs::create_dir_all(&p1).unwrap();
+        std::fs::create_dir_all(&p2).unwrap();
+        let a = [
+            line("2026-12-18T11:00:00Z", "assistant"), // 5h + 24h
+            line("2026-12-18T02:00:00Z", "assistant"), // 24h only
+            line("2026-12-10T02:00:00Z", "assistant"), // too old
+            line("2026-12-18T11:00:00Z", "user"),      // not assistant
+            r#"{broken "assistant""#.into(),           // malformed
+        ];
+        let recent = line("2026-12-18T10:00:00Z", "assistant");
+        std::fs::write(p1.join("a.jsonl"), a.join("\n")).unwrap();
+        std::fs::write(p2.join("b.jsonl"), &recent).unwrap(); // 5h + 24h
+        // Wrong extension and a stray top-level file must be ignored.
+        std::fs::write(p2.join("c.txt"), &recent).unwrap();
+        std::fs::write(root.join("d.jsonl"), &recent).unwrap();
+
+        let u = scan_claude(&root, now);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            (u.h5.messages, u.h5.input_tokens, u.h5.output_tokens),
+            (2, 20, 10)
+        );
+        assert_eq!((u.h24.messages, u.h24.input_tokens), (3, 30));
+
+        // A missing root yields empty totals rather than an error.
+        assert_eq!(scan_claude(&root, now).h24, Totals::default());
     }
 }

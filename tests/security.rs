@@ -5,7 +5,7 @@ mod common;
 
 use koudai::auth::AuthState;
 use koudai::clipboard::ClipboardBridge;
-use koudai::config::Config;
+use koudai::config::{Config, QuotasConfig};
 use koudai::{AppState, build_router};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,10 @@ impl Drop for Harness {
 }
 
 async fn harness(max_upload_mb: usize) -> Harness {
+    harness_with(max_upload_mb, QuotasConfig::default()).await
+}
+
+async fn harness_with(max_upload_mb: usize, quotas: QuotasConfig) -> Harness {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     let root = std::env::temp_dir().join(format!("koudai-sec-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -47,6 +51,7 @@ async fn harness(max_upload_mb: usize) -> Harness {
         shared_dir: shared.to_string_lossy().into_owned(),
         max_upload_mb,
         actions: vec![],
+        quotas,
         ..Config::default()
     };
 
@@ -401,4 +406,37 @@ async fn api_requires_valid_session_cookie_or_bearer() {
     let bearer = format!("Bearer {token}");
     let (st, _, _) = send(h.addr, "GET", "/api/me", &[("Authorization", &bearer)], &[]).await;
     assert_eq!(st, 200);
+}
+
+#[tokio::test]
+async fn quotas_requires_auth_and_leaks_no_secret_or_path() {
+    // Every provider on: missing CLIs/keys must surface only fixed error strings.
+    let quotas = QuotasConfig {
+        agy: true,
+        deepseek: true,
+        claude_code: true,
+        ..QuotasConfig::default()
+    };
+    let h = harness_with(1, quotas).await;
+
+    for hdrs in [vec![], vec![("Cookie", "pd_session=bogus")]] {
+        let (st, _, body) = send(h.addr, "GET", "/api/quotas?refresh=1", &hdrs, &[]).await;
+        assert_eq!(st, 401, "{hdrs:?}");
+        assert!(!String::from_utf8_lossy(&body).contains("fetched_at"));
+    }
+
+    let (st, _, body) = h.auth("GET", "/api/quotas", &[], &[]).await;
+    assert_eq!(st, 200);
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.contains("fetched_at"), "{text}");
+
+    let mut secrets = vec![
+        h.root.to_string_lossy().into_owned(),
+        std::env::temp_dir().to_string_lossy().into_owned(),
+        std::env::var("HOME").unwrap_or_default(),
+    ];
+    secrets.extend(std::env::var("DEEPSEEK_API_KEY").ok()); // the real key, if the dev has one
+    for s in secrets.iter().filter(|s| s.len() > 1) {
+        assert!(!text.contains(s.as_str()), "response leaked {s:?}: {text}");
+    }
 }
