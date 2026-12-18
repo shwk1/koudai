@@ -62,4 +62,6 @@ confirm = false
 # agy = false           # runs `agy usage --json`
 # deepseek = false      # balance via api.deepseek.com; needs DEEPSEEK_API_KEY in the env
 # claude_code = false   # token totals (5h/24h) from ~/.claude/projects/*/*.jsonl
+# claude_plan = false   # real Claude plan quota (5h/weekly); reads the local Claude Code login token
+#                       # (~/.claude/.credentials.json) and sends it only to api.anthropic.com
 # cache_ttl_secs = 90   # server-side cache; values below 15 are raised to 15
