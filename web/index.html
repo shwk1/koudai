@@ -273,6 +273,23 @@
       display: grid; place-items: center; font-weight: 600; font-size: 12px;
     }
     .quota-local { margin-top: 8px; font-size: 11px; }
+    .wallet {
+      display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    }
+    .wallet + .wallet { margin-top: 8px; }
+    .wallet-icon {
+      flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center;
+      background: var(--card-hover); border: 1px solid var(--border); color: var(--accent);
+    }
+    .wallet-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .wallet-info { min-width: 0; }
+    .wallet-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+    .wallet-amount { font-size: 20px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .wallet-cur { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 5px; }
+    .wallet-sub { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+    .wallet-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+    .wallet-dot.off { background: var(--err); }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
@@ -961,14 +978,6 @@
       n = Number(n) || 0;
       return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
     }
-    function quotaRow(label, right) {
-      const row = qEl('div', 'quota-row');
-      row.style.marginTop = '8px';
-      const head = qEl('div', 'row-between');
-      head.append(qEl('span', '', label), qEl('span', 'muted', right));
-      row.append(head);
-      return row;
-    }
     // Donut of the remaining fraction; pct === null renders an empty "n/a" ring.
     function quotaRing(label, sub, pct, fullName) {
       const item = qEl('div', 'quota-ring-item');
@@ -992,6 +1001,52 @@
         sec.append(qEl('div', 'muted', 'Unavailable: ' + (typeof p.error === 'string' ? p.error : 'error')));
       } else {
         try { build(sec, p.data); } catch (_) { sec.append(qEl('div', 'muted', 'Unavailable: unexpected data')); }
+      }
+      return sec;
+    }
+    function fmtMoney(v) {
+      const n = Number.parseFloat(v);
+      return Number.isFinite(n) ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(v ?? '');
+    }
+    function walletIcon() {
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      for (const d of ['M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1', 'M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4']) {
+        const path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', d);
+        svg.append(path);
+      }
+      return svg;
+    }
+    // Flat "wallet" tile: icon, label, big amount, status dot + breakdown.
+    function walletTile(amount, currency, detail, ok) {
+      const tile = qEl('div', 'wallet');
+      const icon = qEl('div', 'wallet-icon');
+      icon.append(walletIcon());
+      const info = qEl('div', 'wallet-info');
+      info.append(qEl('div', 'wallet-label', 'DeepSeek wallet'));
+      if (amount !== null) {
+        const amt = qEl('div', 'wallet-amount');
+        amt.append(qEl('span', 'wallet-cur', currency), qEl('span', '', amount));
+        info.append(amt);
+      }
+      const sub = qEl('div', 'wallet-sub');
+      sub.append(qEl('span', 'wallet-dot' + (ok ? '' : ' off')), qEl('span', '', detail));
+      info.append(sub);
+      tile.append(icon, info);
+      return tile;
+    }
+    function renderWallet(p) {
+      const sec = qEl('div', 'quota-prov');
+      const fail = (msg) => walletTile(null, '', 'Unavailable: ' + msg, false);
+      if (!p.ok || !p.data) { sec.append(fail(typeof p.error === 'string' ? p.error : 'error')); return sec; }
+      const bal = Array.isArray(p.data.balances) ? p.data.balances : [];
+      if (!bal.length) sec.append(fail('no balance reported'));
+      for (const b of bal) {
+        const detail = 'granted ' + fmtMoney(b.granted_balance) + ' \u00b7 topped up ' + fmtMoney(b.topped_up_balance) + (p.data.is_available === false ? ' \u00b7 unavailable' : '');
+        sec.append(walletTile(fmtMoney(b.total_balance), String(b.currency ?? ''), detail, p.data.is_available !== false));
       }
       return sec;
     }
@@ -1024,11 +1079,6 @@
         }
         if (n) sec.append(rings); else sec.append(qEl('div', 'muted', 'No buckets reported'));
       }));
-      if (q.deepseek) body.append(renderQuotaProvider('DeepSeek', q.deepseek, (sec, d) => {
-        const bal = d.balances || [];
-        if (!bal.length) sec.append(qEl('div', 'muted', 'No balance reported'));
-        for (const b of bal) sec.append(quotaRow('Balance', String(b.total_balance) + ' ' + String(b.currency) + (d.is_available === false ? ' · unavailable' : '')));
-      }));
       if (q.claude_plan || q.claude_code) {
         const sec = qEl('div', 'quota-prov');
         sec.append(qEl('h3', '', 'Claude Code'));
@@ -1059,6 +1109,8 @@
         }
         body.append(sec);
       }
+      // Wallet goes last: it is a balance, not a quota window.
+      if (q.deepseek) body.append(renderWallet(q.deepseek));
     }
     async function loadQuotas(refresh) {
       try {
