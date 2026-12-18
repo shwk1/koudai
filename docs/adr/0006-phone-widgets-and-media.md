@@ -1,7 +1,7 @@
 # ADR 0006: Phone widgets and media control
 
 ## Context
-Milestone 6 adds widgets to the phone page: what is playing on the PC (with controls), system rings, and a clock/uptime/battery row. Most of it only reads `/proc` and `/sys`, like the telemetry bar does today. Media is different. It runs a program (`playerctl`) and lets the phone change state on the PC (pause, skip). The cover image also means the server reads a local file whose path comes from another process. So media gets a written design before code, as the auth and admin changes did (ADR 0002, 0003).
+Milestone 6 adds widgets to the phone page: what is playing on the PC (with controls), system rings, a clock and a battery widget. Most of it only reads `/proc` and `/sys`, like the telemetry bar does today. Media is different. It runs a program (`playerctl`) and lets the phone change state on the PC (pause, skip). The cover image also means the server reads a local file whose path comes from another process. So media gets a written design before code, as the auth and admin changes did (ADR 0002, 0003).
 
 On Linux, players publish what they play over MPRIS (D-Bus). `playerctl` is the standard CLI for it, and it is already on the target machine. Covers come as `file://` paths (Firefox, Zen, Chromium) or `https://` URLs (Spotify). The phone page has CSP `img-src 'self' data:`.
 
@@ -11,11 +11,12 @@ On Linux, players publish what they play over MPRIS (D-Bus). `playerctl` is the 
 2. **Config.** A new `[widgets]` table. The new widgets are off by default:
    ```toml
    [widgets]
-   media = false   # Now Playing card and its controls
-   host = false    # PC clock, uptime and battery (battery only when the PC has one)
-   order = ["media", "system", "host", "quotas"]
+   media = false    # Now Playing card and its controls
+   clock = false    # PC clock and uptime
+   battery = false  # battery level and charging state; hidden when the PC has no battery
+   order = ["media", "system", "clock", "battery", "quotas"]
    ```
-   `system` (the existing telemetry, shown as rings from M6-5) stays on as today. `quotas` keeps its own `[quotas]` switches. `order` rejects unknown names, and widgets left out of it are appended in the default order. This replaces the separate `battery`/`clock` switches mentioned in #108 with a single `host`.
+   `system` (the existing telemetry, shown as rings from M6-5) stays on as today. `quotas` keeps its own `[quotas]` switches. `order` rejects unknown names, and widgets left out of it are appended in the default order.
 
 3. **Reading what plays.** `GET /api/media` runs `playerctl metadata --format <F>`. `F` is a fixed template whose fields are separated by U+001F, a character that does not appear in titles: status, player name, artist, title, album, position and length (microseconds), art URL. There is no `--player` flag. `playerctl` picks the player, and `playerctld` (when running) makes it the most recently active one. Timeout 2 s, `kill_on_drop`, and stderr discarded. Results are cached for 2 s, so several phones polling start one process at most.
    - Response: `{available: true, status, player, title, artist, album, position_s, length_s, has_art}`, or `{available: false, reason}` where `reason` is a fixed string (`"no player"`, `"playerctl not installed"`, `"unavailable"`).
@@ -33,7 +34,7 @@ On Linux, players publish what they play over MPRIS (D-Bus). `playerctl` is the 
 
 6. **Polling.** The phone polls `/api/media` every 5 s while the page is visible and the widget is on. It advances the progress bar locally between polls and refetches once right after a control tap. `/api/status` stays at 10 s. Both stop while the page is hidden, using the existing `visibilitychange` pattern.
 
-7. **Host widget.** Clock, uptime and battery come from `/proc/uptime` and `/sys/class/power_supply` (type `Battery`, skipping device batteries such as mice) and the server's clock. They run no command, so no new boundary.
+7. **Clock and battery widgets.** Two separate widgets with their own switch and place in `order`. The clock uses the server's clock and `/proc/uptime`; the battery reads `/sys/class/power_supply` (type `Battery`, skipping device batteries such as mice). Neither runs a command, so no new boundary.
 
 ## Alternatives considered
 - **Media as `[[actions]]` templates.** No parsed fields for a widget, and correctness depends on hand-written config. Rejected.
