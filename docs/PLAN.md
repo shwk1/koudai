@@ -44,7 +44,7 @@ Goal: a richer phone page: what is playing on the PC (with controls), system rin
 - **[M6-3]** Album art (`GET /api/media/art`, local files only) — #110 — *blocked by M6-2; human review*.
 - **[M6-4]** Media controls: previous, play/pause, next — #111 — *blocked by M6-3; human review*.
 - **[M6-5]** System rings: CPU, RAM, GPU and temperatures (`src/system.rs`) — #112 — parallel with M6-2.
-- **[M6-6]** Battery, clock and uptime widget — #113 — *blocked by M6-5, M6-1*.
+- **[M6-6]** Clock and battery widgets — #113 — *blocked by M6-5, M6-1*.
 - **[M6-7]** Deck output in a bottom sheet (`web/index.html`) — #114 — parallel.
 - **[M6-8]** Readable output: tables, usage bars, key/value lists — #115 — *blocked by M6-7*.
 - **[M6-9]** Hide noisy lines per action (`hide_lines`) — #116 — parallel.
