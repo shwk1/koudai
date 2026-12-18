@@ -11,6 +11,28 @@ pub struct Config {
     pub shared_dir: String,
     pub max_upload_mb: usize,
     pub actions: Vec<ActionConfig>,
+    pub quotas: QuotasConfig,
+}
+
+/// Opt-in `[quotas]` providers for `GET /api/quotas`; everything is off by default.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct QuotasConfig {
+    pub agy: bool,
+    pub deepseek: bool,
+    pub claude_code: bool,
+    pub cache_ttl_secs: u64,
+}
+
+impl Default for QuotasConfig {
+    fn default() -> Self {
+        Self {
+            agy: false,
+            deepseek: false,
+            claude_code: false,
+            cache_ttl_secs: 90,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -68,6 +90,7 @@ impl Default for Config {
                     group: None,
                 },
             ],
+            quotas: QuotasConfig::default(),
         }
     }
 }

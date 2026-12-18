@@ -5,6 +5,7 @@ pub mod clipboard;
 pub mod config;
 pub mod doctor;
 pub mod files;
+pub mod quotas;
 pub mod running;
 pub mod system;
 
@@ -36,6 +37,7 @@ pub struct AppState {
     pub shared_dir: PathBuf,
     pub auth: AuthState,
     pub clipboard: ClipboardBridge,
+    pub quotas: quotas::QuotasCache,
 }
 
 impl AppState {
@@ -51,6 +53,7 @@ impl AppState {
             shared_dir,
             auth,
             clipboard,
+            quotas: quotas::QuotasCache::default(),
         }
     }
 
@@ -118,6 +121,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/me", get(get_me))
         .route("/api/status", get(get_status))
         .route("/api/pair/new", post(post_pair_new))
+        .route("/api/quotas", get(get_quotas))
         .route("/api/actions", get(get_actions))
         .route("/api/actions/{id}", post(post_run_action))
         .route("/api/actions/{id}/stream", post(post_run_action_stream))
@@ -303,6 +307,19 @@ async fn get_me(State(state): State<Arc<AppState>>) -> Json<MeInfo> {
 
 async fn get_status() -> Json<system::SystemStatus> {
     Json(system::collect_status().await)
+}
+
+#[derive(Deserialize)]
+struct QuotasQuery {
+    refresh: Option<String>,
+}
+
+async fn get_quotas(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<QuotasQuery>,
+) -> Json<serde_json::Value> {
+    let refresh = q.refresh.as_deref() == Some("1");
+    Json(state.quotas.get(&state.config.quotas, refresh).await)
 }
 
 async fn get_actions(State(state): State<Arc<AppState>>) -> Json<Vec<actions::ActionSummary>> {
