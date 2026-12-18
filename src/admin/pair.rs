@@ -9,9 +9,10 @@
 
 use super::{AdminState, err};
 use crate::auth::PAIR_CODE_TTL;
+use crate::doctor::pair_qr_url;
 use crate::running;
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
@@ -22,7 +23,16 @@ use tokio::net::TcpStream;
 
 const NOT_RUNNING: &str = "Start koudai first: no running phone server was found.";
 
-pub(super) async fn post_pair(State(s): State<Arc<AdminState>>) -> Response {
+#[derive(serde::Deserialize)]
+pub(super) struct PairQuery {
+    via: Option<String>,
+}
+
+pub(super) async fn post_pair(
+    State(s): State<Arc<AdminState>>,
+    Query(q): Query<PairQuery>,
+) -> Response {
+    let via_tailscale = q.via.as_deref() == Some("tailscale");
     let Some(snap) = running::read(&s.state_dir) else {
         return err(StatusCode::SERVICE_UNAVAILABLE, NOT_RUNNING);
     };
@@ -49,6 +59,14 @@ pub(super) async fn post_pair(State(s): State<Arc<AdminState>>) -> Response {
             );
         }
     };
+    // Check before minting: a new code replaces the one that may be on screen.
+    let ts_ip = detect_tailscale_ip().await;
+    if via_tailscale && ts_ip.is_none() {
+        return err(
+            StatusCode::CONFLICT,
+            pair_qr_url("", None, true).unwrap_err(),
+        );
+    }
     let code = match request_code(connect_addr(bound), &token).await {
         Ok(c) => c,
         Err(msg) => return err(StatusCode::BAD_GATEWAY, msg),
@@ -56,10 +74,10 @@ pub(super) async fn post_pair(State(s): State<Arc<AdminState>>) -> Response {
 
     let display = display_addr(bound, detect_lan_ip());
     let url = format!("http://{display}/pair?code={code}");
-    let tailscale_url = detect_tailscale_ip()
-        .await
-        .map(|ip| format!("http://{ip}:{}/pair?code={code}", display.port()));
-    let qr_svg = qrcode::QrCode::new(url.as_bytes())
+    let tailscale_url = ts_ip.map(|ip| format!("http://{ip}:{}/pair?code={code}", display.port()));
+    // Unreachable error: Tailscale presence was checked above.
+    let qr_url = pair_qr_url(&url, tailscale_url.as_deref(), via_tailscale).unwrap_or_default();
+    let qr_svg = qrcode::QrCode::new(qr_url.as_bytes())
         .map(|qr| {
             qr.render::<qrcode::render::svg::Color>()
                 .min_dimensions(200, 200)
@@ -70,6 +88,7 @@ pub(super) async fn post_pair(State(s): State<Arc<AdminState>>) -> Response {
         "code": code,
         "url": url,
         "tailscale_url": tailscale_url,
+        "qr_via": if via_tailscale { "tailscale" } else { "lan" },
         "expires_in_secs": PAIR_CODE_TTL.as_secs(),
         "qr_svg": qr_svg,
     }))

@@ -121,6 +121,22 @@ pub fn detect_lan_ip() -> Option<IpAddr> {
     }
 }
 
+/// Link the pairing QR encodes. Phones keep one session per address, so LAN and Tailscale each
+/// need their own pairing; `via_tailscale` picks the Tailscale link and fails without one.
+pub fn pair_qr_url(
+    lan: &str,
+    tailscale: Option<&str>,
+    via_tailscale: bool,
+) -> Result<String, &'static str> {
+    match (via_tailscale, tailscale) {
+        (false, _) => Ok(lan.to_string()),
+        (true, Some(ts)) => Ok(ts.to_string()),
+        (true, None) => {
+            Err("Tailscale is not up on this host (no Tailscale IPv4); use the local QR instead.")
+        }
+    }
+}
+
 pub fn detect_tailscale_ip() -> Option<String> {
     let out = std::process::Command::new("tailscale")
         .args(["ip", "-4"])
@@ -139,6 +155,20 @@ pub fn detect_tailscale_ip() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn pair_qr_url_picks_lan_or_tailscale_and_never_falls_back() {
+        let (lan, ts) = (
+            "http://192.168.1.2:9876/pair?code=A",
+            "http://100.1.2.3:9876/pair?code=A",
+        );
+        assert_eq!(pair_qr_url(lan, Some(ts), false).unwrap(), lan);
+        assert_eq!(pair_qr_url(lan, None, false).unwrap(), lan);
+        assert_eq!(pair_qr_url(lan, Some(ts), true).unwrap(), ts);
+        // Asked for Tailscale but it is down: error, not a silent LAN QR.
+        assert!(pair_qr_url(lan, None, true).is_err());
+    }
+
     use super::*;
 
     fn act(id: &str, program: &str, found: bool) -> DoctorAction {
