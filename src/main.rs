@@ -1,7 +1,7 @@
 use koudai::auth::AuthState;
 use koudai::clipboard::ClipboardBridge;
 use koudai::config::{self, Config};
-use koudai::doctor::{CODENAME, Doctor, detect_lan_ip, detect_tailscale_ip};
+use koudai::doctor::{CODENAME, Doctor, detect_lan_ip, detect_tailscale_ip, pair_qr_url};
 use koudai::files::ensure_shared_dir;
 use koudai::{AppState, build_router, spawn_actions_reload};
 use qrcode::QrCode;
@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 
 struct CliArgs {
     pair_only: bool,
+    pair_tailscale: bool,
     doctor: bool,
     admin: bool,
     config_path: PathBuf,
@@ -29,6 +30,7 @@ struct CliArgs {
 fn parse_args() -> Result<CliArgs, String> {
     let mut args = CliArgs {
         pair_only: false,
+        pair_tailscale: false,
         doctor: false,
         admin: false,
         config_path: config::default_config_path(),
@@ -43,6 +45,7 @@ fn parse_args() -> Result<CliArgs, String> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "pair" => args.pair_only = true,
+            "tailscale" if args.pair_only => args.pair_tailscale = true,
             "doctor" | "--doctor" => args.doctor = true,
             "admin" => args.admin = true,
             "-h" | "--help" => {
@@ -81,7 +84,8 @@ koudai {} \"{}\" — mobile ↔ Linux companion (PWA + files + clipboard + actio
 
 USAGE:
   koudai [OPTIONS]
-  koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR from the running server
+  koudai pair [OPTIONS]     Mint a fresh 120s pairing code & QR (LAN link) from the running server
+  koudai pair tailscale     Same, but the QR opens the Tailscale link (pair each address once)
   koudai doctor [OPTIONS]   Print local config, network URLs, and backend diagnostics
   koudai admin [OPTIONS]    Local web panel (127.0.0.1 only) to edit the Deck's buttons
 
@@ -183,7 +187,7 @@ async fn main() {
     }
 
     if cli.pair_only {
-        if let Err(e) = request_and_print_pair_qr(&cfg) {
+        if let Err(e) = request_and_print_pair_qr(&cfg, cli.pair_tailscale) {
             eprintln!("error: {e}");
             process::exit(1);
         }
@@ -246,7 +250,12 @@ async fn main() {
     println!("koudai listening on http://{local_addr}");
     println!("config:     {}", cli.config_path.display());
     println!("shared dir: {}", shared_dir.display());
-    print_qr_block(display_addr(local_addr, detect_lan_ip()), &pair_code);
+    let _ = print_qr_block(
+        display_addr(local_addr, detect_lan_ip()),
+        &pair_code,
+        detect_tailscale_ip(),
+        false,
+    );
 
     let state = Arc::new(AppState::new(
         cfg,
@@ -393,15 +402,29 @@ fn loopback_for(ip: IpAddr) -> IpAddr {
     }
 }
 
-fn print_qr_block(display: SocketAddr, pair_code: &str) {
+fn print_qr_block(
+    display: SocketAddr,
+    pair_code: &str,
+    ts_ip: Option<String>,
+    via_tailscale: bool,
+) -> Result<(), &'static str> {
     let pair_url = format!("http://{display}/pair?code={pair_code}");
-    let port = display.port();
+    let ts_url = ts_ip.map(|ip| format!("http://{ip}:{}/pair?code={pair_code}", display.port()));
+    let qr_url = pair_qr_url(&pair_url, ts_url.as_deref(), via_tailscale)?;
     println!("pair code:  {pair_code}");
     println!("pair url:   {pair_url}");
-    if let Some(ts_ip) = detect_tailscale_ip() {
-        println!("tailscale:  http://{ts_ip}:{port}/pair?code={pair_code}");
+    if let Some(ts) = &ts_url {
+        println!("tailscale:  {ts}");
     }
-    if let Ok(qr) = QrCode::new(pair_url.as_bytes()) {
+    println!(
+        "QR opens:   {}",
+        if via_tailscale {
+            "Tailscale link"
+        } else {
+            "LAN link"
+        }
+    );
+    if let Ok(qr) = QrCode::new(qr_url.as_bytes()) {
         let rendered = qr
             .render::<unicode::Dense1x2>()
             .dark_color(unicode::Dense1x2::Light)
@@ -410,9 +433,15 @@ fn print_qr_block(display: SocketAddr, pair_code: &str) {
             .build();
         println!("\n{rendered}");
     }
+    Ok(())
 }
 
-fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
+fn request_and_print_pair_qr(cfg: &Config, via_tailscale: bool) -> Result<(), String> {
+    // Check before minting: a new code replaces the one that may be on screen.
+    let ts_ip = detect_tailscale_ip();
+    if via_tailscale && ts_ip.is_none() {
+        return Err(pair_qr_url("", None, true).unwrap_err().to_string());
+    }
     let token_path = config::default_state_dir().join("session.token");
     let token = std::fs::read_to_string(&token_path)
         .map_err(|e| {
@@ -488,8 +517,13 @@ fn request_and_print_pair_qr(cfg: &Config) -> Result<(), String> {
         .ok_or("missing 'code' in response")?;
 
     println!("fresh pairing code (valid 120s):");
-    print_qr_block(display_addr(bound, detect_lan_ip()), code);
-    Ok(())
+    print_qr_block(
+        display_addr(bound, detect_lan_ip()),
+        code,
+        ts_ip,
+        via_tailscale,
+    )
+    .map_err(str::to_string)
 }
 
 fn try_restart_user_service() -> bool {

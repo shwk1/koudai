@@ -371,12 +371,16 @@
     <div role="tabpanel" class="tab-panel hidden" id="panel-pair" aria-labelledby="tab-pair" tabindex="0">
       <div class="card">
         <h2>Pair a phone</h2>
-        <div class="muted">Generate a single-use code (valid 2 minutes), then scan the QR or open the URL on the phone. Only the newest code works.</div>
-        <div class="row"><button type="button" class="primary" id="pair-gen">Generate code</button></div>
+        <div class="muted">Generate a single-use code (valid 2 minutes), then scan the QR or open the URL on the phone. Only the newest code works. The phone keeps a separate session per address, so pair the LAN and Tailscale links one after the other.</div>
+        <div class="row">
+          <button type="button" class="primary" id="pair-gen">Local QR</button>
+          <button type="button" id="pair-gen-ts">Tailscale QR</button>
+        </div>
         <div id="pair-msg" class="msg hidden" role="status"></div>
         <div id="pair-out" class="hidden">
           <div class="pair-code" id="pair-code" aria-label="Pairing code"></div>
           <div class="muted" id="pair-count" aria-live="off"></div>
+          <div class="help" id="pair-qr-label"></div>
           <img id="pair-qr" class="pair-qr" alt="QR code with the pairing link" width="200" height="200">
           <div class="help">Link (LAN)</div>
           <pre id="pair-url"></pre>
@@ -754,7 +758,7 @@
     // ---- Pair tab ----
     // The code only lives in this DOM until it expires; it is never put in a URL or storage.
     const pair = {
-      gen: $('pair-gen'), msg: $('pair-msg'), out: $('pair-out'), code: $('pair-code'),
+      gen: $('pair-gen'), genTs: $('pair-gen-ts'), qrLabel: $('pair-qr-label'), msg: $('pair-msg'), out: $('pair-out'), code: $('pair-code'),
       count: $('pair-count'), qr: $('pair-qr'), url: $('pair-url'),
       tsLabel: $('pair-ts-label'), ts: $('pair-ts'), timer: 0, busy: false,
     };
@@ -779,15 +783,16 @@
       tick();
       pair.timer = setInterval(tick, 1000);
     }
-    pair.gen.addEventListener('click', async () => {
+    async function pairGenerate(viaTs) {
       if (pair.busy || sessionExpired) return;
-      pair.busy = true; pair.gen.disabled = true;
+      pair.busy = true; pair.gen.disabled = true; pair.genTs.disabled = true;
       pairClear(); hideMsg(pair.msg);
-      const r = await api('POST', '/api/admin/pair');
-      pair.busy = false; pair.gen.disabled = false;
+      const r = await api('POST', '/api/admin/pair' + (viaTs ? '?via=tailscale' : ''));
+      pair.busy = false; pair.gen.disabled = false; pair.genTs.disabled = false;
       const d = r.data;
       if (r.status === 200 && d && typeof d.code === 'string') {
         pair.code.textContent = d.code;
+        pair.qrLabel.textContent = d.qr_via === 'tailscale' ? 'QR opens the Tailscale link' : 'QR opens the LAN link';
         pair.url.textContent = String(d.url || '');
         const hasTs = typeof d.tailscale_url === 'string' && d.tailscale_url !== '';
         pair.ts.textContent = hasTs ? d.tailscale_url : '';
@@ -806,7 +811,9 @@
         showMsg(pair.msg, 'err', r.netError ? 'Could not reach the admin server.'
           : ((d && typeof d.error === 'string' && d.error) || 'Could not generate a code (error ' + r.status + ').'));
       }
-    });
+    }
+    pair.gen.addEventListener('click', () => pairGenerate(false));
+    pair.genTs.addEventListener('click', () => pairGenerate(true));
     // Do not leave a live code on screen when the tab is revisited.
     tabHooks.pair = () => { if (!pair.timer) hideMsg(pair.msg); };
 
